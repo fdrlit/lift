@@ -118,6 +118,7 @@ const IC = {
  cal:'<rect x="3" y="4.5" width="18" height="17" rx="3"/><path d="M16 2.5v4M8 2.5v4M3 10h18"/>',
  dumb:'<path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/>',
  user:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+ drop:'<path d="M12 3.5s-6 6.6-6 11a6 6 0 0 0 12 0c0-4.4-6-11-6-11z"/>',
  grip:'<circle cx="9" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.5" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.5" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.5" fill="currentColor" stroke="none"/>',
  plus:'<path d="M12 5v14M5 12h14"/>', minus:'<path d="M5 12h14"/>',
  check:'<path d="m5 12.5 4.5 4.5L19 7.5"/>',
@@ -477,7 +478,7 @@ function vWo() {
   <div class="wobody" id="wobody" data-sort="wo">
     <input class="woname" id="woname" value="${esc(a.name)}" maxlength="40" enterkeyhint="done" aria-label="Название тренировки">
     <div class="wostat" id="wostat">${woStatHTML()}</div>
-    <button class="chipb cycb ${isPer(a.start) ? 'on' : ''}" data-a="perToggle" data-t="${a.start}">${isPer(a.start) ? ico('check') + 'Дни цикла — цели мягче' : 'Отметить месячные'}</button>
+    <button class="chipb cycb ${isPer(a.start) ? 'on' : ''}" data-a="perToggle" data-t="${a.start}">${isPer(a.start) ? ico('check') + 'Дни цикла — цели мягче' : ico('drop') + 'Отметить месячные'}</button>
     ${a.items.map((it, ei) => wex(it, ei)).join('')}
     ${!a.items.length ? `<p class="empty">Добавь упражнения — можно выбрать сразу несколько.</p>` : ''}
     <div class="acts" style="margin-top:30px">
@@ -1093,55 +1094,85 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyThe
 
 
 // ---------- перетаскивание порядка (тренировка, шаблон)
-// ручка ⋮⋮ — сразу, заголовок упражнения — долгим нажатием; на время перетаскивания упражнения сворачиваются
-let sortSt = null, lpT = null, lpY = 0, sortEndAt = 0;
+// ручка ⋮⋮ — сразу, заголовок упражнения — долгим нажатием. Список сворачивается, карточка приподнимается,
+// соседи мягко разъезжаются (FLIP), отрисовка и автопрокрутка — по кадрам, при отпускании карточка «садится» на место.
+const EASE = 'cubic-bezier(.2,.8,.2,1)';
+let sortSt = null, lpT = null, lpY = 0, lpItem = null, sortEndAt = 0;
+const sortKids = box => [...box.children].filter(el => el.dataset.e !== undefined);
 function sortBegin(item, y) {
   const box = item.parentNode, scroller = box.closest('.wobody, .sheet') || box;
-  drag = null; box.classList.add('sorting'); item.classList.add('dragging');
+  drag = null; if (lpItem) { lpItem.classList.remove('pressing'); lpItem = null; }
+  box.classList.add('sorting'); item.classList.add('dragging');
   const r = item.getBoundingClientRect(); scroller.scrollTop += (r.top + r.height / 2) - y;
-  sortSt = {item, box, scroller}; haptic(); sortMove(y);
+  sortSt = {item, box, scroller, y, t0:performance.now(), swapAt:0, raf:0};
+  haptic(); sortFrame();
 }
-function sortMove(y) {
-  const {item, box, scroller} = sortSt;
-  item.style.transform = '';
-  for (let guard = 0; guard < 30; guard++) { // при быстром движении проходим сразу несколько позиций
-    const sibs = [...box.children].filter(el => el.dataset.e !== undefined), i = sibs.indexOf(item);
-    const prev = sibs[i - 1], next = sibs[i + 1];
-    if (prev) { const r = prev.getBoundingClientRect(); if (y < r.top + r.height / 2) { box.insertBefore(item, prev); continue; } }
-    if (next) { const r = next.getBoundingClientRect(); if (y > r.top + r.height / 2) { box.insertBefore(next, item); continue; } }
-    break;
+function sortFrame() {
+  const st = sortSt; if (!st) return;
+  const {item, box, scroller} = st;
+  // автопрокрутка: чем ближе палец к краю, тем быстрее
+  const sr = scroller.getBoundingClientRect(), zone = 90;
+  const up = sr.top + zone - st.y, down = st.y - (sr.bottom - zone - 40);
+  if (up > 0) scroller.scrollTop -= Math.min(18, up / zone * 18);
+  else if (down > 0) scroller.scrollTop += Math.min(18, down / zone * 18);
+  // позиция пальца в координатах списка (offsetTop не зависит от анимаций)
+  const yIn = st.y - box.getBoundingClientRect().top + box.scrollTop;
+  for (let guard = 0; guard < 30; guard++) {
+    const kids = sortKids(box), i = kids.indexOf(item), prev = kids[i - 1], next = kids[i + 1];
+    const mid = el => el.offsetTop + el.offsetHeight / 2;
+    let moved = null;
+    if (prev && yIn < mid(prev)) moved = prev; else if (next && yIn > mid(next)) moved = next;
+    if (!moved) break;
+    const before = moved.getBoundingClientRect().top;          // FLIP: где сосед виден сейчас
+    moved === prev ? box.insertBefore(item, prev) : box.insertBefore(next, item);
+    const dy = before - moved.getBoundingClientRect().top;     // насколько он «прыгнул»
+    moved.style.transition = 'none'; moved.style.transform = `translateY(${dy}px)`;
+    moved.getBoundingClientRect();                             // зафиксировать стартовую точку
+    moved.style.transition = `transform .26s ${EASE}`; moved.style.transform = '';
+    const now = performance.now(); if (now - st.swapAt > 70) { haptic(); st.swapAt = now; }
   }
-  const n = item.getBoundingClientRect();
-  item.style.transform = `translateY(${(y - (n.top + n.height / 2)).toFixed(1)}px)`;
-  const sr = scroller.getBoundingClientRect();
-  if (y < sr.top + 70) scroller.scrollTop -= 12; else if (y > sr.bottom - 110) scroller.scrollTop += 12;
+  const lift = Math.min(1, (performance.now() - st.t0) / 160);
+  const dy = yIn - (item.offsetTop + item.offsetHeight / 2);
+  item.style.transform = `translateY(${dy.toFixed(1)}px) scale(${(1 + .03 * lift).toFixed(4)})`;
+  st.raf = requestAnimationFrame(sortFrame);
 }
+function sortMove(y) { if (sortSt) sortSt.y = y; }
 function sortEnd() {
-  const {item, box} = sortSt; sortSt = null; sortEndAt = Date.now();
-  item.style.transform = ''; item.classList.remove('dragging'); box.classList.remove('sorting');
-  const order = [...box.children].filter(el => el.dataset.e !== undefined).map(el => +el.dataset.e);
-  if (order.every((v, i) => v === i)) return;
-  if (box.dataset.sort === 'wo') { const it = db.active.items; db.active.items = order.map(i => it[i]); save(); renderWo(); }
-  else { const t = curTpl(); if (t) { t.ex = order.map(i => t.ex[i]); save(); refreshTop(); } }
+  const st = sortSt; sortSt = null; sortEndAt = Date.now(); cancelAnimationFrame(st.raf);
+  const {item, box} = st;
+  item.style.transition = `transform .24s ${EASE}`; item.style.transform = ''; // мягкая посадка
+  item.classList.add('settling'); item.classList.remove('dragging');
+  setTimeout(() => {
+    sortKids(box).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
+    item.classList.remove('settling'); box.classList.remove('sorting');
+    const order = sortKids(box).map(el => +el.dataset.e);
+    const changed = !order.every((v, i) => v === i);
+    if (box.dataset.sort === 'wo') {
+      if (changed) { const it = db.active.items; db.active.items = order.map(i => it[i]); save(); }
+      renderWo(); const wb = $('#wobody'); if (wb) { wb.classList.add('reveal'); setTimeout(() => wb.classList.remove('reveal'), 320); }
+    } else if (changed) { const t = curTpl(); if (t) { t.ex = order.map(i => t.ex[i]); save(); refreshTop(); } }
+  }, 240);
 }
-const sortItem = el => { const it = el.closest('[data-sort] > [data-e]'); return it; };
+const sortItem = el => el.closest('[data-sort] > [data-e]');
+const cancelPress = () => { clearTimeout(lpT); lpT = null; if (lpItem) { lpItem.classList.remove('pressing'); lpItem = null; } };
 document.addEventListener('touchstart', e => {
-  const item = sortItem(e.target); if (!item) return;
+  const item = sortItem(e.target); if (!item || sortSt) return;
   const y = e.touches[0].clientY;
   if (e.target.closest('.grip')) return sortBegin(item, y);
-  if (!e.target.closest('.wex > .hd')) return; // долгое нажатие — только по заголовку упражнения, не по полям ввода
-  lpY = y; clearTimeout(lpT); lpT = setTimeout(() => { lpT = null; sortBegin(item, lpY); }, 420);
+  if (!e.target.closest('.wex > .hd')) return; // долгое нажатие — только по заголовку упражнения
+  cancelPress(); lpY = y; lpItem = item; item.classList.add('pressing'); // карточка чуть «вдавливается» — видно, что сейчас поднимется
+  lpT = setTimeout(() => { lpT = null; sortBegin(item, lpY); }, 420);
 }, {passive:true});
 document.addEventListener('touchmove', e => {
   const y = e.touches[0].clientY;
-  if (lpT && Math.abs(y - lpY) > 8) { clearTimeout(lpT); lpT = null; }
+  if (lpT && Math.abs(y - lpY) > 8) cancelPress();
   if (sortSt) { e.preventDefault(); sortMove(y); }
 }, {passive:false});
-const touchDone = () => { clearTimeout(lpT); lpT = null; if (sortSt) sortEnd(); };
+const touchDone = () => { cancelPress(); if (sortSt) sortEnd(); };
 document.addEventListener('touchend', touchDone); document.addEventListener('touchcancel', touchDone);
 // мышь (для проверки на компьютере)
-document.addEventListener('mousedown', e => { const item = sortItem(e.target); if (item && e.target.closest('.grip')) { e.preventDefault(); sortBegin(item, e.clientY); } });
-document.addEventListener('mousemove', e => { if (sortSt) sortMove(e.clientY); });
+document.addEventListener('mousedown', e => { const item = sortItem(e.target); if (item && !sortSt && e.target.closest('.grip')) { e.preventDefault(); sortBegin(item, e.clientY); } });
+document.addEventListener('mousemove', e => sortMove(e.clientY));
 document.addEventListener('mouseup', () => { if (sortSt) sortEnd(); });
 
 // ---------- запуск
