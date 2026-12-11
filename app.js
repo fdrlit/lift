@@ -417,7 +417,7 @@ function vMe() {
   const restL = v => v ? (v < 60 ? v + ' с' : String(v / 60).replace('.', ',') + ' мин') : 'Выкл';
   return `<input class="namein" id="pname" placeholder="Как тебя зовут?" value="${esc(S.name)}" maxlength="24" enterkeyhint="done">
   <p class="mut" style="font-size:14px;margin-top:4px">${db.workouts.length ? `${db.workouts.length} ${plural(db.workouts.length, 'тренировка', 'тренировки', 'тренировок')} с ${fDate(db.workouts.at(-1).start, {day:'numeric', month:'long', year:'numeric'})}` : 'Первая тренировка впереди'}</p>
-  <div class="sec"><h2>Состав тела</h2>${ibFull().length ? '<button data-a="ibOpen">Подробно</button>' : ''}</div>
+  <div class="sec"><h2>Состав тела</h2></div>
   ${ibProfileCard()}
   <div class="sec"><h2>Вес тела</h2><button data-a="addBw">Записать</button></div>
   ${lastBw ? `<div class="row" style="align-items:baseline;margin-top:6px"><b class="n" style="font-size:44px;line-height:1">${f1(lastBw.v)}</b><span class="mut">кг</span>${bw.length > 1 ? `<span class="n" style="font-size:18px;margin-left:6px">${diff > 0 ? '+' : diff < 0 ? '−' : ''}${f1(Math.abs(diff))}</span><span class="mut" style="font-size:13px">с ${fDate(bw[0].t, {day:'numeric', month:'short'})}</span>` : ''}</div>` : ''}
@@ -892,13 +892,55 @@ function ibHeadline(cur, base) {
   if (dm === 0 && df === 0) return ['Стабильно', per + 'состав тела держится на месте.'];
   return ['Небольшой откат', per + m + ', ' + f + '. Такое бывает — смотри на тренд за несколько замеров, а не на один.'];
 }
-function ibRange(r, k, label, unit) { // шкала «ниже нормы · норма · выше» с отметкой
+function ibRange(r, k, label, unit) { // шкала нормы: зона нормы подсвечена, точка — ты
   const x = r && r[k]; if (!x || x.v == null) return '';
   const lo = x.lo ?? x.v, hi = x.hi ?? x.v, min = lo - (hi - lo) * .6, max = hi + (hi - lo) * .6;
-  const pos = Math.max(2, Math.min(98, (x.v - min) / (max - min) * 100)), zl = (lo - min) / (max - min) * 100, zh = (hi - min) / (max - min) * 100;
-  const st = x.v < lo ? 'ниже нормы' : x.v > hi ? 'выше нормы' : 'норма';
-  return `<div class="rg"><div class="row"><span class="grow">${label}</span><span class="rgs ${st === 'норма' ? 'ok' : ''}">${st}</span><b class="n">${f1(x.v)}<small>${unit}</small></b></div>
-    <i class="rbar"><i style="left:${zl}%;width:${zh - zl}%"></i><b style="left:${pos}%"></b></i><div class="rgl"><span>${f1(lo)}</span><span>${f1(hi)}</span></div></div>`;
+  const pos = Math.max(3, Math.min(97, (x.v - min) / (max - min) * 100)), zl = (lo - min) / (max - min) * 100, zh = (hi - min) / (max - min) * 100;
+  const st = x.v < lo ? 'lo' : x.v > hi ? 'hi' : 'ok', lowGood = k === 'visceral' && st === 'lo'; // мало висцерального жира — хорошо
+  const ex = n => String(n).replace('.', ','); // точно как в отчёте: 3,03, а не 3
+  return `<div class="rg"><div class="row"><span class="grow">${label}</span><b class="n">${ex(x.v)}<small>${unit}</small></b><span class="rgs ${st === 'ok' || lowGood ? 'ok' : st}">${st === 'ok' ? 'норма' : lowGood ? 'ниже — хорошо' : st === 'lo' ? 'ниже' : 'выше'}</span></div>
+    <i class="rbar"><i style="left:${zl}%;width:${zh - zl}%"></i><b class="${st === 'ok' || lowGood ? 'ok' : st}" style="left:${pos}%"></b><span style="left:${zl}%">${ex(lo)}</span><span style="left:${zh}%">${ex(hi)}</span></i></div>`;
+}
+// мини-график для карточки показателя
+function ibSpark(k) {
+  const v = ibList().map(r => ibV(r, k)).filter(x => x != null); if (v.length < 2) return '';
+  const W = 76, H = 26, a = Math.min(...v), b = Math.max(...v), y = x => b === a ? H / 2 : 3 + (1 - (x - a) / (b - a)) * (H - 6);
+  const P = v.map((x, i) => [(i / (v.length - 1) * (W - 4) + 2).toFixed(1), y(x).toFixed(1)]);
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}"><polyline points="${P.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${P.at(-1)[0]}" cy="${P.at(-1)[1]}" r="2.4" fill="currentColor"/></svg>`;
+}
+// силуэт: значения у рук, ног и торса; насыщенность — % от нормы, подпись — изменение
+function ibBody(cur, base, kind) {
+  const k = kind === 'fat' ? 'segFat' : 'segMuscle', seg = cur[k]; if (!seg) return '';
+  const fill = sg => { const p = seg[sg].pct; return `color-mix(in srgb,var(--acc) ${Math.round(Math.max(18, Math.min(85, (p - 70) * 1.6)))}%,var(--bg2))`; };
+  const d = sg => { const a = seg[sg].kg, b = base && base[k] && base[k][sg] && base[k][sg].kg; if (b == null) return ''; const x = Math.round((a - b) * 100) / 100; if (!x) return '<em class="dl neu">±0</em>'; const good = kind === 'fat' ? x < 0 : x > 0; return `<em class="dl ${good ? 'up' : 'dn'}">${x > 0 ? '+' : '−'}${String(Math.abs(x)).replace('.', ',')}</em>`; };
+  const lab = (sg, n, cls) => `<div class="bl ${cls}"><span>${n}</span><b class="n">${f2(seg[sg].kg)}<small> кг</small></b>${d(sg)}<i>${f1(seg[sg].pct)} %</i></div>`;
+  return `<div class="body">
+    ${lab('la', 'Левая рука', 'l1')}${lab('ra', 'Правая рука', 'r1')}
+    <svg class="fig" viewBox="0 0 120 250" aria-hidden="true">
+      <circle cx="60" cy="20" r="15" fill="var(--bg3)"/>
+      <rect x="34" y="40" width="52" height="92" rx="16" fill="${fill('tr')}"/>
+      <rect x="12" y="44" width="18" height="86" rx="9" fill="${fill('la')}"/>
+      <rect x="90" y="44" width="18" height="86" rx="9" fill="${fill('ra')}"/>
+      <rect x="36" y="136" width="22" height="108" rx="11" fill="${fill('ll')}"/>
+      <rect x="62" y="136" width="22" height="108" rx="11" fill="${fill('rl')}"/>
+    </svg>
+    ${lab('ll', 'Левая нога', 'l2')}${lab('rl', 'Правая нога', 'r2')}
+    <div class="bl tr"><span>Торс</span><b class="n">${f2(seg.tr.kg)}<small> кг</small></b>${d('tr')}<i>${f1(seg.tr.pct)} %</i></div>
+  </div>`;
+}
+// «Что заметно»: короткие выводы из цифр, хорошее — первым
+function ibNotes(cur, base) {
+  const out = [], SEGN = {la:'левой руке', ra:'правой руке', tr:'торсе', ll:'левой ноге', rl:'правой ноге'};
+  if (base && cur.segMuscle && base.segMuscle) {
+    const best = Object.keys(SEGN).map(s => [s, cur.segMuscle[s].kg - base.segMuscle[s].kg]).sort((a, b) => b[1] - a[1])[0];
+    if (best[1] >= .03) out.push(['up', `Больше всего мышц прибавилось на ${SEGN[best[0]]}: <b class="n">+${String(Math.round(best[1] * 100) / 100).replace('.', ',')} кг</b>`]);
+  }
+  if (base && ibV(base, 'score') != null && cur.score > base.score) out.push(['up', `Оценка InBody выросла до <b class="n">${cur.score}</b>`]);
+  if (cur.muscle && cur.muscle.lo && cur.muscle.v < cur.muscle.lo) out.push(['goal', `До нормы мышц осталось <b class="n">${f1(cur.muscle.lo - cur.muscle.v)} кг</b>`]);
+  if (cur.segFat && cur.segFat.tr.pct > 115) out.push(['info', `Жир на торсе чуть выше нормы — <b class="n">${f1(cur.segFat.tr.pct)} %</b>`]);
+  const low = [['water', 'вода'], ['protein', 'белок'], ['bones', 'кости']].filter(([k]) => cur[k] && cur[k].v < cur[k].lo).map(x => x[1]);
+  if (low.length) out.push(['info', `Ниже нормы: ${low.join(', ')}`]);
+  return out.slice(0, 4);
 }
 SH.ib = s => {
   const key = db.settings.ibKey, all = ibList(), full = ibFull();
@@ -911,35 +953,46 @@ SH.ib = s => {
     <a class="btn" href="https://t.me/${IB_BOT}?start=${key || ''}" target="_blank" rel="noopener" data-a="ibConnect" style="margin-top:20px;text-decoration:none">${key && db.settings.ibLinked ? 'Открыть бота' : 'Подключить бота'}</a>
     ${key ? `<p class="note" style="margin-top:12px;text-align:center">${db.settings.ibLinked ? 'Бот подключён. Пришли ему PDF — данные появятся здесь.' : 'После «Запустить» в Telegram вернись сюда.'}</p>` : ''}`;
   const [cur, base] = ibPair(s), [h, sub] = ibHeadline(cur, base);
-  const mode = s.chart || 'muscle';
+  const mode = s.chart || 'muscle', body = s.body || 'muscle';
+  const MET = {muscle:['Мышцы', ' кг'], fatPct:['Жир', ' %'], fatKg:['Жир', ' кг'], weight:['Вес', ' кг'], visceral:['Висцеральный', ''], score:['Оценка InBody', '']};
   const pts = all.filter(r => ibV(r, mode) != null).map(r => ({t:ibT(r), v:ibV(r, mode)}));
-  const card = (k, label, unit) => `<div class="ibc"><span>${label}</span><b class="n">${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}<small>${unit}</small></b>${ibDelta(cur, base, k, unit ? ' ' + unit.trim() : '')}</div>`;
-  const SEG = [['la', 'Левая рука'], ['ra', 'Правая рука'], ['tr', 'Торс'], ['ll', 'Левая нога'], ['rl', 'Правая нога']];
-  const segD = (k, sg) => { const a = cur[k] && cur[k][sg] && cur[k][sg].kg, b = base && base[k] && base[k][sg] && base[k][sg].kg; if (a == null || b == null) return ''; const d = Math.round((a - b) * 100) / 100; if (!d) return '<em class="dl neu">±0</em>'; const good = k === 'segMuscle' ? d > 0 : d < 0; return `<em class="dl ${good ? 'up' : 'dn'}">${d > 0 ? '+' : '−'}${String(Math.abs(d)).replace('.', ',')}</em>`; };
-  return `<div class="shd" style="margin-top:14px"><div><h3>Состав тела</h3><p>InBody · ${ibD(cur.date)}${base ? ' · сравнение с ' + ibD(base.date) : ''}</p></div></div>
-  <div class="ibdates">${full.map(r => `<button class="${r.date === cur.date ? 'on' : ''}" data-a="ibCur" data-v="${r.date}">${ibD(r.date)}</button>`).join('')}</div>
-  ${base ? `<div class="seg" style="margin-top:12px"><button class="${s.vs !== 'first' ? 'on' : ''}" data-a="ibVs" data-v="prev">С прошлым замером</button><button class="${s.vs === 'first' ? 'on' : ''}" data-a="ibVs" data-v="first">С самым первым</button></div>` : ''}
-  <div class="mhero" style="padding-top:18px"><h2>${h}</h2><p>${sub}</p></div>
-  <div class="ibgrid">${card('muscle', 'Мышцы', ' кг')}${card('fatPct', 'Жир', ' %')}${card('fatKg', 'Жир', ' кг')}${card('weight', 'Вес', ' кг')}${card('visceral', 'Висцеральный жир', '')}${card('score', 'Оценка InBody', '')}</div>
-  <div class="sec"><h2>Динамика</h2><span class="mut" style="font-size:14px">${all.length} ${plural(all.length, 'замер', 'замера', 'замеров')}</span></div>
-  <div class="seg" style="margin-top:6px">${[['muscle', 'Мышцы'], ['fatPct', 'Жир %'], ['weight', 'Вес']].map(([v, l]) => `<button class="${mode === v ? 'on' : ''}" data-a="ibChart" data-v="${v}">${l}</button>`).join('')}</div>
-  ${chart(pts, mode === 'fatPct' ? ' %' : ' кг')}
-  ${cur.segMuscle ? `<div class="sec"><h2>По частям тела</h2><span class="mut" style="font-size:13px">мышцы · жир, кг</span></div>
-  <div class="segtbl">${SEG.map(([sg, n]) => `<div class="row"><span class="grow">${n}</span><span class="n sv">${f2(cur.segMuscle[sg].kg)}</span>${segD('segMuscle', sg) || '<em class="dl"></em>'}<span class="n sv f">${f2(cur.segFat[sg].kg)}</span>${segD('segFat', sg) || '<em class="dl"></em>'}</div>`).join('')}</div>
-  <p class="note" style="margin-top:8px">Плюс у мышц и минус у жира — подсвечены как хорошие изменения.</p>` : ''}
+  const card = k => { const [l, u] = MET[k]; return `<button class="ibc ${mode === k ? 'on' : ''}" data-a="ibChart" data-v="${k}"><span>${l}${u.trim() === '%' ? ', %' : u.trim() === 'кг' ? ', кг' : ''}</span><b class="n">${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}</b><span class="row" style="justify-content:space-between">${ibDelta(cur, base, k) || '<em class="dl"></em>'}${ibSpark(k)}</span></button>`; };
+  // полоса состава: мышцы, жир, остальное (вода, кости, органы)
+  const W = ibV(cur, 'weight'), M = ibV(cur, 'muscle'), F = cur.fatKg, R = W && M && F ? W - M - F : null;
+  const comp = R > 0 ? `<div class="comp"><i style="width:${M / W * 100}%"></i><i style="width:${F / W * 100}%"></i><i style="width:${R / W * 100}%"></i></div>
+    <div class="compl"><span><i class="c1"></i>Мышцы <b class="n">${f1(M)}</b></span><span><i class="c2"></i>Жир <b class="n">${f1(F)}</b></span><span><i class="c3"></i>Остальное <b class="n">${f1(R)}</b></span></div>` : '';
+  const notes = ibNotes(cur, base);
+  return `<div class="ibhead"><div><h3>Состав тела</h3><p>InBody · DDX</p></div></div>
+  <div class="ibdates">${full.map(r => `<button class="${r.date === cur.date ? 'on' : ''}" data-a="ibCur" data-v="${r.date}"><b class="n">${+r.date.slice(8, 10)}</b><span>${MONTHS_ACC[+r.date.slice(5, 7) - 1].slice(0, 3)}</span></button>`).join('')}</div>
+  <section class="ibhero">
+    <h2>${h}</h2><p>${sub}</p>
+    ${comp}
+    ${base ? `<div class="ibvs"><span>Сравниваю с ${ibD(base.date)}</span><button data-a="ibVs" data-v="${s.vs === 'first' ? 'prev' : 'first'}">${s.vs === 'first' ? 'с прошлым' : 'с самым первым'}</button></div>` : ''}
+  </section>
+  <div class="ibgrid">${['muscle', 'fatPct', 'fatKg', 'weight', 'visceral', 'score'].map(card).join('')}</div>
+  <div class="ibchart"><div class="row"><b>${MET[mode][0]}${MET[mode][1] ? ',' + MET[mode][1] : ''}</b><span class="mut grow" style="text-align:right;font-size:13px">все замеры</span></div>${chart(pts, MET[mode][1])}</div>
+  ${notes.length ? `<div class="sec"><h2>Что заметно</h2></div><ul class="notes">${notes.map(([c, t]) => `<li class="${c}">${t}</li>`).join('')}</ul>` : ''}
+  ${cur.segMuscle ? `<div class="sec"><h2>По частям тела</h2></div>
+  <div class="seg" style="margin-top:4px"><button class="${body === 'muscle' ? 'on' : ''}" data-a="ibBodyK" data-v="muscle">Мышцы</button><button class="${body === 'fat' ? 'on' : ''}" data-a="ibBodyK" data-v="fat">Жир</button></div>
+  ${ibBody(cur, base, body)}
+  <p class="note" style="text-align:center;margin-top:6px">Насыщенность цвета — % от нормы для твоего роста</p>` : ''}
   <div class="sec"><h2>Нормы</h2></div>
-  ${ibRange(cur, 'muscle', 'Мышцы', ' кг')}${ibRange(cur, 'fatPct', 'Жир', ' %')}${ibRange(cur, 'water', 'Вода', ' л')}${ibRange(cur, 'protein', 'Белок', ' кг')}${ibRange(cur, 'bones', 'Кости', ' кг')}${ibRange(cur, 'ffm', 'Безжировая масса', ' кг')}${ibRange(cur, 'visceral', 'Висцеральный жир', '')}${ibRange(cur, 'bmi', 'Индекс массы тела', '')}
-  ${cur.bmr ? `<div class="sec"><h2>Энергия</h2></div><div class="figs" style="margin-top:0;border:0;padding-top:4px"><div><b class="n">${cur.bmr}</b><span>обмен веществ, ккал</span></div><div><b class="n">${cur.kcal || '—'}</b><span>суточная норма, ккал</span></div><div><b class="n">${cur.idealWeight ? f1(cur.idealWeight) : '—'}</b><span>идеальный вес, кг</span></div></div>` : ''}
-  <div class="sec"><h2>Все замеры</h2></div>
-  <div class="list">${[...all].reverse().map(r => `<div class="li" style="min-height:52px"><div class="grow"><div class="t">${ibD(r.date)}${r.kind === 'hist' ? '<span class="cyct" style="color:var(--mut);border-color:var(--line)">из истории</span>' : ''}</div><div class="s n" style="font-size:15px">${f1(r.muscle.v)} кг мышц · ${f1(r.fatPct.v)} % жира · ${f1(r.weight.v)} кг</div></div><button class="ib" data-a="ibDel" data-v="${r.date}" aria-label="Удалить замер">${ico('trash')}</button></div>`).join('')}</div>
-  <a class="btn sec2" href="https://t.me/${IB_BOT}" target="_blank" rel="noopener" style="margin-top:20px;text-decoration:none">Прислать новый отчёт в бот</a>`;
+  <div class="rgs-wrap">${ibRange(cur, 'muscle', 'Мышцы', ' кг')}${ibRange(cur, 'fatPct', 'Жир', ' %')}${ibRange(cur, 'water', 'Вода', ' л')}${ibRange(cur, 'protein', 'Белок', ' кг')}${ibRange(cur, 'bones', 'Кости', ' кг')}${ibRange(cur, 'ffm', 'Безжировая масса', ' кг')}${ibRange(cur, 'visceral', 'Висцеральный жир', '')}${ibRange(cur, 'bmi', 'Индекс массы тела', '')}</div>
+  ${cur.bmr ? `<div class="sec"><h2>Энергия</h2></div><div class="ibgrid e">
+    <div class="ibc"><span>Обмен веществ</span><b class="n">${cur.bmr}</b><span>ккал в покое</span></div>
+    <div class="ibc"><span>Суточная норма</span><b class="n">${cur.kcal || '—'}</b><span>ккал</span></div></div>` : ''}
+  <button class="sec ibmore" data-a="ibAll"><h2>Все замеры · ${all.length}</h2>${ico(s.all ? 'up' : 'down')}</button>
+  ${s.all ? `<div class="list">${[...all].reverse().map(r => `<div class="li" style="min-height:52px"><div class="grow"><div class="t">${ibD(r.date)}${r.kind === 'hist' ? '<span class="cyct" style="color:var(--mut);border-color:var(--line)">из истории</span>' : ''}</div><div class="s">${f1(r.muscle.v)} кг мышц · ${f1(r.fatPct.v)} % жира · ${f1(r.weight.v)} кг</div></div><button class="ib" style="color:var(--mut2)" data-a="ibDel" data-v="${r.date}" aria-label="Удалить замер">${ico('trash')}</button></div>`).join('')}</div>` : ''}
+  <a class="btn sec2" href="https://t.me/${IB_BOT}" target="_blank" rel="noopener" style="margin-top:22px;text-decoration:none">Прислать новый отчёт в бот</a>`;
 };
 function ibProfileCard() {
   const full = ibFull(), key = db.settings.ibKey;
   if (!key || !full.length) return `<button class="mcard" data-a="ibOpen" style="margin-top:0"><span class="grow"><span class="eyebrow">InBody · DDX</span><b>${key && db.settings.ibLinked ? 'Бот подключён — пришли ему PDF' : 'Подключить отчёты InBody'}</b></span>${ico('right')}</button>`;
   const cur = full.at(-1), base = ibList().filter(r => r.date < cur.date).at(-1);
-  return `<button class="mcard ibm" data-a="ibOpen" style="margin-top:0"><span class="grow"><span class="eyebrow">InBody · ${ibD(cur.date)}</span>
-    <span class="ibmrow"><span><b class="n">${f1(cur.muscle.v)}</b> кг мышц ${ibDelta(cur, base, 'muscle')}</span><span><b class="n">${f1(cur.fatPct.v)}</b> % жира ${ibDelta(cur, base, 'fatPct')}</span></span></span>${ico('right')}</button>`;
+  const W = ibV(cur, 'weight'), M = ibV(cur, 'muscle'), F = cur.fatKg;
+  return `<button class="ibcard" data-a="ibOpen"><span class="row"><span class="eyebrow grow" style="margin:0">InBody · ${ibD(cur.date)}</span>${ico('right')}</span>
+    <span class="ibmrow"><span><b class="n">${f1(M)}</b><small>кг мышц</small>${ibDelta(cur, base, 'muscle')}</span><span><b class="n">${f1(cur.fatPct.v)}</b><small>% жира</small>${ibDelta(cur, base, 'fatPct')}</span><span><b class="n">${cur.score ?? '—'}</b><small>оценка</small>${ibDelta(cur, base, 'score')}</span></span>
+    ${F ? `<span class="comp sm"><i style="width:${M / W * 100}%"></i><i style="width:${F / W * 100}%"></i><i style="width:${(W - M - F) / W * 100}%"></i></span>` : ''}</button>`;
 }
 
 SH.orm = s => {
@@ -1143,6 +1196,8 @@ A.ibConnect = el => {
 A.ibCur = el => { topS().cur = el.dataset.v; refreshTop(); };
 A.ibVs = el => { topS().vs = el.dataset.v; refreshTop(); };
 A.ibChart = el => { topS().chart = el.dataset.v; refreshTop(); };
+A.ibBodyK = el => { topS().body = el.dataset.v; refreshTop(); };
+A.ibAll = () => { const t = topS(); t.all = !t.all; refreshTop(); };
 A.ibDel = async el => {
   const d = el.dataset.v; if (!confirm(`Удалить замер от ${ibD(d)}? Его можно будет снова прислать боту.`)) return;
   try { const r = await fetch(IB_API + '?k=' + db.settings.ibKey + '&date=' + d, {method:'DELETE'}); const j = await r.json(); db.inbody = j.reports; save(); refreshTop(); toast('Замер удалён'); }
