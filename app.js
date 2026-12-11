@@ -150,7 +150,7 @@ const ico = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24">${IC[n]}
 // ---------- хранилище
 const KEY = 'lift.v1';
 function fresh() {
-  return { v:1, workouts:[], custom:[], body:[], period:[], active:null,
+  return { v:1, workouts:[], custom:[], body:[], period:[], inbody:[], active:null,
     templates:[
       {id:uid(), name:'Ноги и ягодицы', ex:MY_LEGS.map(r => r[0])},
       {id:uid(), name:'Верх тела', ex:MY_UPPER.map(r => r[0])},
@@ -249,15 +249,19 @@ function chart(pts, unit = '') {
   // линия — по обычным тренировкам; дни цикла — отдельные точки, без «провала» линии
   const L = pts.filter(p => !p.m).length >= 2 ? P.filter((_, i) => !pts[i].m) : P;
   let d = `M${L[0]}`;
+  // сглаживание без перехлёста: опорные точки не выходят за высоту соседних замеров
+  const cl = (v, a, b) => Math.min(Math.max(v, Math.min(a, b)), Math.max(a, b));
   for (let i = 0; i < L.length - 1; i++) {
     const p0 = L[i - 1] || L[i], p1 = L[i], p2 = L[i + 1], p3 = L[i + 2] || p2;
-    d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${(p1[1] + (p2[1] - p0[1]) / 6).toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${(p2[1] - (p3[1] - p1[1]) / 6).toFixed(1)} ${p2}`;
+    const c1y = cl(p1[1] + (p2[1] - p0[1]) / 6, p1[1], p2[1]), c2y = cl(p2[1] - (p3[1] - p1[1]) / 6, p1[1], p2[1]);
+    d += `C${(p1[0] + (p2[0] - p0[0]) / 6).toFixed(1)},${c1y.toFixed(1)} ${(p2[0] - (p3[0] - p1[0]) / 6).toFixed(1)},${c2y.toFixed(1)} ${p2}`;
   }
   const mi = ys.lastIndexOf(Math.max(...ys)), last = P.at(-1), mp = P[mi];
   const lx = v => Math.min(W - 22, Math.max(22, v));
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="График прогресса">
    <line x1="0" x2="${W}" y1="${H - pb + 6}" y2="${H - pb + 6}" stroke="var(--line)"/>
    <path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+   ${L.length <= 14 ? L.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="var(--acc)" opacity=".55"/>`).join('') : ''}
    ${pts.map((p, i) => p.m ? `<circle cx="${P[i][0]}" cy="${P[i][1]}" r="3.5" fill="var(--bg)" stroke="var(--acc)" stroke-width="1.5" stroke-dasharray="2 1.5"/>` : '').join('')}
    <circle cx="${last[0]}" cy="${last[1]}" r="4" fill="var(--acc)"/>
    <circle cx="${mp[0]}" cy="${mp[1]}" r="3" fill="var(--bg)" stroke="var(--tx)" stroke-width="1.5"/>
@@ -413,6 +417,8 @@ function vMe() {
   const restL = v => v ? (v < 60 ? v + ' с' : String(v / 60).replace('.', ',') + ' мин') : 'Выкл';
   return `<input class="namein" id="pname" placeholder="Как тебя зовут?" value="${esc(S.name)}" maxlength="24" enterkeyhint="done">
   <p class="mut" style="font-size:14px;margin-top:4px">${db.workouts.length ? `${db.workouts.length} ${plural(db.workouts.length, 'тренировка', 'тренировки', 'тренировок')} с ${fDate(db.workouts.at(-1).start, {day:'numeric', month:'long', year:'numeric'})}` : 'Первая тренировка впереди'}</p>
+  <div class="sec"><h2>Состав тела</h2>${ibFull().length ? '<button data-a="ibOpen">Подробно</button>' : ''}</div>
+  ${ibProfileCard()}
   <div class="sec"><h2>Вес тела</h2><button data-a="addBw">Записать</button></div>
   ${lastBw ? `<div class="row" style="align-items:baseline;margin-top:6px"><b class="n" style="font-size:44px;line-height:1">${f1(lastBw.v)}</b><span class="mut">кг</span>${bw.length > 1 ? `<span class="n" style="font-size:18px;margin-left:6px">${diff > 0 ? '+' : diff < 0 ? '−' : ''}${f1(Math.abs(diff))}</span><span class="mut" style="font-size:13px">с ${fDate(bw[0].t, {day:'numeric', month:'short'})}</span>` : ''}</div>` : ''}
   ${chart(bw.map(p => ({t:p.t, v:p.v})))}
@@ -595,7 +601,7 @@ setInterval(() => db.active && tick(), 1000);
 let wl = null;
 async function wake() { if (db.active && !db.active.wid && db.settings.wake && 'wakeLock' in navigator && !wl && document.visibilityState === 'visible') { try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => wl = null); } catch {} } }
 function releaseWake() { wl?.release().catch(() => {}); wl = null; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); tick(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); tick(); if (ui.tab === 'me' || topS()?.t === 'ib') ibSync(true); } });
 
 // ---------- шторки
 const SH = {};
@@ -837,6 +843,105 @@ SH.plates = s => {
     <p style="text-align:center;font-size:16px">${used.length ? 'На сторону: <span class="n" style="font-size:19px">' + used.map(u => String(u[0]).replace('.', ',')).join(' + ') + '</span>' : 'Только гриф'}</p>
     ${rest > 1e-9 ? `<p class="note" style="text-align:center;margin-top:4px">Точно не собрать — ближайший вес ${f1(t - rest * 2)} кг</p>` : ''}` : '<p class="ce">Введи вес — покажу раскладку</p>'}</div>`;
 };
+
+// ---------- состав тела (InBody из DDX через бота @LiftDdxBot)
+// Ключ связки живёт в settings.ibKey; замеры кэшируются в db.inbody (работают офлайн).
+const IB_API = 'https://lift-inbody.fdrlitt.workers.dev/api/inbody', IB_BOT = 'LiftDdxBot';
+const ibList = () => db.inbody || [];
+const ibFull = () => ibList().filter(r => r.kind === 'full');
+const ibT = r => Date.parse(r.date + 'T12:00:00');
+const f2 = n => n < 100 ? n.toFixed(2).replace(/0$/, '').replace('.', ',') : f1(n);
+const ibD = iso => iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(2, 4);
+let ibSyncAt = 0, ibBusy = false;
+async function ibSync(force) {
+  const k = db.settings.ibKey; if (!k || ibBusy || (!force && Date.now() - ibSyncAt < 20000)) return;
+  ibBusy = true;
+  try {
+    const r = await fetch(IB_API + '?k=' + k, {cache:'no-store'}); if (!r.ok) throw 0;
+    const d = await r.json();
+    const changed = JSON.stringify(d.reports) !== JSON.stringify(db.inbody) || !!d.linked !== !!db.settings.ibLinked;
+    ibSyncAt = Date.now(); db.inbody = d.reports; db.settings.ibLinked = !!d.linked;
+    if (changed) { save(); if (ui.tab === 'me') { const st = $('#main').scrollTop; $('#main').innerHTML = vMe(); $('#main').scrollTop = st; } if (topS()?.t === 'ib') refreshTop(); }
+  } catch {} finally { ibBusy = false; }
+}
+// какие изменения — хорошие: мышцы вверх, жир вниз и т.д.; вес — нейтрально
+const IB_GOOD = {muscle:1, fatPct:-1, fatKg:-1, visceral:-1, score:1, water:1, protein:1, bones:1, ffm:1, weight:0, bmi:0};
+const ibV = (r, k) => r ? (k === 'fatKg' || k === 'score' || k === 'bmr' ? r[k] : r[k] && r[k].v) : null;
+function ibDelta(cur, base, k, unit = '') {
+  const a = ibV(cur, k), b = ibV(base, k); if (a == null || b == null) return '';
+  const d = Math.round((a - b) * 10) / 10; if (!d) return `<em class="dl neu">±0</em>`;
+  const good = IB_GOOD[k] ? Math.sign(d) === IB_GOOD[k] : null;
+  return `<em class="dl ${good === null ? 'neu' : good ? 'up' : 'dn'}">${d > 0 ? '+' : '−'}${f1(Math.abs(d))}${unit}</em>`;
+}
+function ibPair(s) { // текущий замер и база сравнения
+  const all = ibList(), full = ibFull(); if (!full.length) return [null, null];
+  const cur = full.find(r => r.date === s.cur) || full.at(-1);
+  const earlier = all.filter(r => r.date < cur.date);
+  const base = s.vs === 'first' ? earlier[0] : earlier.at(-1);
+  return [cur, base || null];
+}
+function ibHeadline(cur, base) {
+  if (!base) return ['Первый замер', 'Это точка отсчёта. Со следующим отчётом здесь появится, что изменилось.'];
+  const dm = ibV(cur, 'muscle') - ibV(base, 'muscle'), df = ibV(cur, 'fatPct') - ibV(base, 'fatPct');
+  const days = Math.round((ibT(cur) - ibT(base)) / 864e5);
+  const per = `За ${days} ${plural(days, 'день', 'дня', 'дней')}: `;
+  const m = `мышцы ${dm >= 0 ? '+' : '−'}${f1(Math.abs(dm))} кг`, f = `жир ${df >= 0 ? '+' : '−'}${f1(Math.abs(df))} %`;
+  if (dm > 0 && df < 0) return ['Мышцы растут, жир уходит', per + m + ', ' + f + '. Лучший вариант из возможных.'];
+  if (dm > 0) return ['Мышцы растут', per + m + '. Жир ' + (df ? `${df > 0 ? '+' : '−'}${f1(Math.abs(df))} %` : 'на месте') + ' — при наборе это нормально.'];
+  if (df < 0) return ['Жир уходит', per + f + ', ' + m + '.'];
+  if (dm === 0 && df === 0) return ['Стабильно', per + 'состав тела держится на месте.'];
+  return ['Небольшой откат', per + m + ', ' + f + '. Такое бывает — смотри на тренд за несколько замеров, а не на один.'];
+}
+function ibRange(r, k, label, unit) { // шкала «ниже нормы · норма · выше» с отметкой
+  const x = r && r[k]; if (!x || x.v == null) return '';
+  const lo = x.lo ?? x.v, hi = x.hi ?? x.v, min = lo - (hi - lo) * .6, max = hi + (hi - lo) * .6;
+  const pos = Math.max(2, Math.min(98, (x.v - min) / (max - min) * 100)), zl = (lo - min) / (max - min) * 100, zh = (hi - min) / (max - min) * 100;
+  const st = x.v < lo ? 'ниже нормы' : x.v > hi ? 'выше нормы' : 'норма';
+  return `<div class="rg"><div class="row"><span class="grow">${label}</span><span class="rgs ${st === 'норма' ? 'ok' : ''}">${st}</span><b class="n">${f1(x.v)}<small>${unit}</small></b></div>
+    <i class="rbar"><i style="left:${zl}%;width:${zh - zl}%"></i><b style="left:${pos}%"></b></i><div class="rgl"><span>${f1(lo)}</span><span>${f1(hi)}</span></div></div>`;
+}
+SH.ib = s => {
+  const key = db.settings.ibKey, all = ibList(), full = ibFull();
+  if (!key || !full.length) return `<div class="shd" style="margin-top:14px"><div><h3>Состав тела</h3><p>InBody · DDX Fitness</p></div></div>
+    <ol class="steps" style="margin-top:6px">
+      <li><b>Подключи бота</b> — откроется Telegram, нажми «Запустить».</li>
+      <li><b>Пришли PDF-отчёт</b> InBody, который выдаёт DDX. Можно сразу несколько и старые — каждый встанет по дате.</li>
+      <li><b>Здесь появится</b>, что изменилось: мышцы, жир, части тела, нормы.</li>
+    </ol>
+    <a class="btn" href="https://t.me/${IB_BOT}?start=${key || ''}" target="_blank" rel="noopener" data-a="ibConnect" style="margin-top:20px;text-decoration:none">${key && db.settings.ibLinked ? 'Открыть бота' : 'Подключить бота'}</a>
+    ${key ? `<p class="note" style="margin-top:12px;text-align:center">${db.settings.ibLinked ? 'Бот подключён. Пришли ему PDF — данные появятся здесь.' : 'После «Запустить» в Telegram вернись сюда.'}</p>` : ''}`;
+  const [cur, base] = ibPair(s), [h, sub] = ibHeadline(cur, base);
+  const mode = s.chart || 'muscle';
+  const pts = all.filter(r => ibV(r, mode) != null).map(r => ({t:ibT(r), v:ibV(r, mode)}));
+  const card = (k, label, unit) => `<div class="ibc"><span>${label}</span><b class="n">${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}<small>${unit}</small></b>${ibDelta(cur, base, k, unit ? ' ' + unit.trim() : '')}</div>`;
+  const SEG = [['la', 'Левая рука'], ['ra', 'Правая рука'], ['tr', 'Торс'], ['ll', 'Левая нога'], ['rl', 'Правая нога']];
+  const segD = (k, sg) => { const a = cur[k] && cur[k][sg] && cur[k][sg].kg, b = base && base[k] && base[k][sg] && base[k][sg].kg; if (a == null || b == null) return ''; const d = Math.round((a - b) * 100) / 100; if (!d) return '<em class="dl neu">±0</em>'; const good = k === 'segMuscle' ? d > 0 : d < 0; return `<em class="dl ${good ? 'up' : 'dn'}">${d > 0 ? '+' : '−'}${String(Math.abs(d)).replace('.', ',')}</em>`; };
+  return `<div class="shd" style="margin-top:14px"><div><h3>Состав тела</h3><p>InBody · ${ibD(cur.date)}${base ? ' · сравнение с ' + ibD(base.date) : ''}</p></div></div>
+  <div class="ibdates">${full.map(r => `<button class="${r.date === cur.date ? 'on' : ''}" data-a="ibCur" data-v="${r.date}">${ibD(r.date)}</button>`).join('')}</div>
+  ${base ? `<div class="seg" style="margin-top:12px"><button class="${s.vs !== 'first' ? 'on' : ''}" data-a="ibVs" data-v="prev">С прошлым замером</button><button class="${s.vs === 'first' ? 'on' : ''}" data-a="ibVs" data-v="first">С самым первым</button></div>` : ''}
+  <div class="mhero" style="padding-top:18px"><h2>${h}</h2><p>${sub}</p></div>
+  <div class="ibgrid">${card('muscle', 'Мышцы', ' кг')}${card('fatPct', 'Жир', ' %')}${card('fatKg', 'Жир', ' кг')}${card('weight', 'Вес', ' кг')}${card('visceral', 'Висцеральный жир', '')}${card('score', 'Оценка InBody', '')}</div>
+  <div class="sec"><h2>Динамика</h2><span class="mut" style="font-size:14px">${all.length} ${plural(all.length, 'замер', 'замера', 'замеров')}</span></div>
+  <div class="seg" style="margin-top:6px">${[['muscle', 'Мышцы'], ['fatPct', 'Жир %'], ['weight', 'Вес']].map(([v, l]) => `<button class="${mode === v ? 'on' : ''}" data-a="ibChart" data-v="${v}">${l}</button>`).join('')}</div>
+  ${chart(pts, mode === 'fatPct' ? ' %' : ' кг')}
+  ${cur.segMuscle ? `<div class="sec"><h2>По частям тела</h2><span class="mut" style="font-size:13px">мышцы · жир, кг</span></div>
+  <div class="segtbl">${SEG.map(([sg, n]) => `<div class="row"><span class="grow">${n}</span><span class="n sv">${f2(cur.segMuscle[sg].kg)}</span>${segD('segMuscle', sg) || '<em class="dl"></em>'}<span class="n sv f">${f2(cur.segFat[sg].kg)}</span>${segD('segFat', sg) || '<em class="dl"></em>'}</div>`).join('')}</div>
+  <p class="note" style="margin-top:8px">Плюс у мышц и минус у жира — подсвечены как хорошие изменения.</p>` : ''}
+  <div class="sec"><h2>Нормы</h2></div>
+  ${ibRange(cur, 'muscle', 'Мышцы', ' кг')}${ibRange(cur, 'fatPct', 'Жир', ' %')}${ibRange(cur, 'water', 'Вода', ' л')}${ibRange(cur, 'protein', 'Белок', ' кг')}${ibRange(cur, 'bones', 'Кости', ' кг')}${ibRange(cur, 'ffm', 'Безжировая масса', ' кг')}${ibRange(cur, 'visceral', 'Висцеральный жир', '')}${ibRange(cur, 'bmi', 'Индекс массы тела', '')}
+  ${cur.bmr ? `<div class="sec"><h2>Энергия</h2></div><div class="figs" style="margin-top:0;border:0;padding-top:4px"><div><b class="n">${cur.bmr}</b><span>обмен веществ, ккал</span></div><div><b class="n">${cur.kcal || '—'}</b><span>суточная норма, ккал</span></div><div><b class="n">${cur.idealWeight ? f1(cur.idealWeight) : '—'}</b><span>идеальный вес, кг</span></div></div>` : ''}
+  <div class="sec"><h2>Все замеры</h2></div>
+  <div class="list">${[...all].reverse().map(r => `<div class="li" style="min-height:52px"><div class="grow"><div class="t">${ibD(r.date)}${r.kind === 'hist' ? '<span class="cyct" style="color:var(--mut);border-color:var(--line)">из истории</span>' : ''}</div><div class="s n" style="font-size:15px">${f1(r.muscle.v)} кг мышц · ${f1(r.fatPct.v)} % жира · ${f1(r.weight.v)} кг</div></div><button class="ib" data-a="ibDel" data-v="${r.date}" aria-label="Удалить замер">${ico('trash')}</button></div>`).join('')}</div>
+  <a class="btn sec2" href="https://t.me/${IB_BOT}" target="_blank" rel="noopener" style="margin-top:20px;text-decoration:none">Прислать новый отчёт в бот</a>`;
+};
+function ibProfileCard() {
+  const full = ibFull(), key = db.settings.ibKey;
+  if (!key || !full.length) return `<button class="mcard" data-a="ibOpen" style="margin-top:0"><span class="grow"><span class="eyebrow">InBody · DDX</span><b>${key && db.settings.ibLinked ? 'Бот подключён — пришли ему PDF' : 'Подключить отчёты InBody'}</b></span>${ico('right')}</button>`;
+  const cur = full.at(-1), base = ibList().filter(r => r.date < cur.date).at(-1);
+  return `<button class="mcard ibm" data-a="ibOpen" style="margin-top:0"><span class="grow"><span class="eyebrow">InBody · ${ibD(cur.date)}</span>
+    <span class="ibmrow"><span><b class="n">${f1(cur.muscle.v)}</b> кг мышц ${ibDelta(cur, base, 'muscle')}</span><span><b class="n">${f1(cur.fatPct.v)}</b> % жира ${ibDelta(cur, base, 'fatPct')}</span></span></span>${ico('right')}</button>`;
+}
+
 SH.orm = s => {
   const w = num(s.w), r = num(s.r), one = w && r ? e1(w, Math.round(r)) : 0;
   return `<div class="shd"><div><h3>Разовый максимум</h3><p>Сколько ты подняла бы на 1 повтор (формула Эпли)</p></div></div>
@@ -908,7 +1013,7 @@ function render() {
 const A = {};
 A.month = el => { const k = el.dataset.k ? +el.dataset.k : undefined; openSheet({t:'month', k, full:true}); if (k !== undefined && k < mKey(Date.now())) { db.settings.seenReport = k; save(); setTimeout(() => { const st = $('#main').scrollTop; $('#main').innerHTML = {home:vHome, hist:vHist, ex:vEx, me:vMe}[ui.tab](); $('#main').scrollTop = st; }, 300); } };
 A.mNav = el => { const s = topS(), keys = monthKeys(), i = keys.indexOf(s.k ?? keys.at(-1)) + +el.dataset.v; if (keys[i] === undefined) return; s.k = keys[i]; renderSheets(); document.querySelector('#sheets .sw:last-child .sheet').scrollTop = 0; };
-A.tab = el => { if (ui.tab === el.dataset.v) { $('#main').scrollTo({top:0, behavior:'smooth'}); return; } ui.tab = el.dataset.v; $('#main').scrollTop = 0; render(); };
+A.tab = el => { if (el.dataset.v === 'me') ibSync(); if (ui.tab === el.dataset.v) { $('#main').scrollTo({top:0, behavior:'smooth'}); return; } ui.tab = el.dataset.v; $('#main').scrollTop = 0; render(); };
 A.close = () => closeSheet();
 A.hideProblem = () => { loadProblem = ''; render(); };
 A.hideHint = () => { db.settings.hint = false; save(); render(); };
@@ -1029,6 +1134,20 @@ A.goal = el => { db.settings.goal = Math.min(7, Math.max(1, db.settings.goal + +
 A.restDef = el => { db.settings.rest = +el.dataset.v; save(); render(); };
 A.tgl = el => { const k = el.dataset.v; db.settings[k] = !db.settings[k]; save(); render(); if (k === 'wake') db.settings.wake ? wake() : releaseWake(); };
 A.theme = el => { db.settings.theme = el.dataset.v; save(); render(); };
+A.ibOpen = () => { openSheet({t:'ib', full:true, vs:'prev'}); ibSync(true); };
+A.ibConnect = el => {
+  if (!db.settings.ibKey) { const a = new Uint8Array(18); crypto.getRandomValues(a); db.settings.ibKey = [...a].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b % 57]).join('') + 'Lf'; save(); }
+  el.href = `https://t.me/${IB_BOT}?start=${db.settings.ibKey}`; // ссылка открывается штатно (в PWA iOS — в Telegram)
+  setTimeout(() => refreshTop(), 300);
+};
+A.ibCur = el => { topS().cur = el.dataset.v; refreshTop(); };
+A.ibVs = el => { topS().vs = el.dataset.v; refreshTop(); };
+A.ibChart = el => { topS().chart = el.dataset.v; refreshTop(); };
+A.ibDel = async el => {
+  const d = el.dataset.v; if (!confirm(`Удалить замер от ${ibD(d)}? Его можно будет снова прислать боту.`)) return;
+  try { const r = await fetch(IB_API + '?k=' + db.settings.ibKey + '&date=' + d, {method:'DELETE'}); const j = await r.json(); db.inbody = j.reports; save(); refreshTop(); toast('Замер удалён'); }
+  catch { toast('Нет связи — попробуй, когда будет интернет'); }
+};
 A.addBw = () => openSheet({t:'text', title:'Вес тела, кг', numeric:true, value:db.body.length ? String([...db.body].sort((a, b) => b.t - a.t)[0].v).replace('.', ',') : '', ok:v => { const n = num(v); if (!n || n < 20 || n > 400) { toast('Проверь число: от 20 до 400 кг'); return; } const today = dayStart(Date.now()).getTime(); db.body = db.body.filter(b => dayStart(b.t).getTime() !== today); db.body.push({t:Date.now(), v:n}); save(); render(); }});
 A.plates = () => openSheet({t:'plates', bar:20, v:''});
 A.plBar = el => { const s = topS(); s.bar = +el.dataset.v; s.v = $('#plv').value; refreshTop(); };
@@ -1060,6 +1179,7 @@ A.wipe = () => { if (!confirm('Удалить все тренировки, ша�
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || el.disabled || Date.now() - sortEndAt < 400) return;
+  if (el.tagName === 'A') { A[el.dataset.a]?.(el); return; } // ссылка: обновили href и даём браузеру перейти
   A[el.dataset.a]?.(el);
 });
 document.addEventListener('input', e => {
