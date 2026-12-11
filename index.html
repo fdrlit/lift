@@ -379,7 +379,7 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 .ibhead{display:flex;justify-content:space-between;align-items:flex-end;margin:14px 0 14px}
 .ibhead h3{font-size:26px;font-weight:600;letter-spacing:-.03em}
 .ibhead p{font-size:13.5px;color:var(--mut);margin-top:2px}
-.ibdates{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * var(--gut));padding:2px var(--gut) 4px;scroll-snap-type:x proximity}
+.ibdates{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 calc(-1 * var(--gut));padding:6px var(--gut) 8px;scroll-snap-type:x proximity;position:sticky;top:20px;z-index:2;background:var(--sheet)}
 .ibdates::-webkit-scrollbar{display:none}
 .ibdates button{flex:none;width:54px;height:58px;border-radius:16px;background:var(--bg2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;color:var(--mut);scroll-snap-align:end;transition:background .2s,color .2s,transform .2s}
 .ibdates button b{font-size:22px;line-height:1;color:var(--tx)}
@@ -395,10 +395,13 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 .comp i:nth-child(2){background:color-mix(in srgb,var(--acc) 40%,var(--bg3))}
 .comp i:nth-child(3){background:color-mix(in srgb,var(--tx) 16%,transparent)}
 .comp.sm{height:6px;margin-top:12px}
-.compl{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:13px;color:var(--mut)}
-.compl span{display:flex;align-items:center;gap:5px}
-.compl b{color:var(--tx);font-size:15px}
-.compl i{width:8px;height:8px;border-radius:2px}
+.compl{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.compl span{display:flex;flex-direction:column;gap:1px}
+.compl em{font-style:normal;font-size:12.5px;color:var(--mut);display:flex;align-items:center;gap:5px}
+.compl b{color:var(--tx);font-size:19px;line-height:1.1}
+.compl b small{font-family:Onest;font-size:11px;color:var(--mut);font-stretch:100%}
+.compl em.h{font-size:11px;line-height:1.2}
+.compl i{width:8px;height:8px;border-radius:2px;flex:none}
 .compl .c1{background:var(--acc)}.compl .c2{background:color-mix(in srgb,var(--acc) 40%,var(--bg3))}.compl .c3{background:color-mix(in srgb,var(--tx) 16%,transparent)}
 .ibvs{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid color-mix(in srgb,var(--tx) 8%,transparent);font-size:13.5px;color:var(--mut)}
 .ibvs button{color:var(--acc);font-size:13.5px;font-weight:500}
@@ -457,6 +460,22 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 .ibmrow>span{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
 .ibmrow b{font-size:26px;line-height:1}
 .ibmrow small{font-size:12px;color:var(--mut)}
+/* появление вкладки «Состав тела»: мягко и коротко, только при открытии и смене даты */
+.ibv.anim>*{animation:ibUp .45s cubic-bezier(.2,.8,.2,1) both}
+.ibv.anim>*:nth-child(2){animation-delay:.03s}.ibv.anim>*:nth-child(3){animation-delay:.07s}.ibv.anim>*:nth-child(4){animation-delay:.11s}
+.ibv.anim>*:nth-child(5){animation-delay:.15s}.ibv.anim>*:nth-child(6){animation-delay:.19s}.ibv.anim>*:nth-child(n+7){animation-delay:.22s}
+@keyframes ibUp{from{opacity:0;transform:translateY(10px)}}
+.ibv.anim .comp i{transform-origin:left;animation:ibGrow .8s .18s cubic-bezier(.2,.8,.2,1) both}
+.ibv.anim .comp i:nth-child(2){animation-delay:.28s}.ibv.anim .comp i:nth-child(3){animation-delay:.38s}
+@keyframes ibGrow{from{transform:scaleX(0)}}
+.ibv.anim .spark polyline,.ibv.anim .chart .ln{stroke-dasharray:1;animation:ibDraw 1.1s .25s cubic-bezier(.3,.7,.2,1) both}
+@keyframes ibDraw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+.ibv.anim .rbar>b{animation:ibPop .55s .3s cubic-bezier(.3,1.4,.5,1) both}
+@keyframes ibPop{from{opacity:0;transform:scale(.3)}}
+.ibv.anim .fig rect,.ibv.anim .fig circle{animation:ibFade .6s .2s ease-out both}
+@keyframes ibFade{from{opacity:0}}
+.ibc:active,.ibdates button:active{transform:scale(.97)}
+.ibc,.ibdates button{transition:transform .15s,box-shadow .2s,background .2s,color .2s}
 #toast{position:fixed;left:50%;top:calc(var(--st) + 10px);z-index:200;transform:translate(-50%,-180%);transition:transform .45s cubic-bezier(.22,.9,.25,1);background:var(--tx);color:var(--bg);padding:11px 16px;border-radius:14px;font-size:15px;font-weight:500;width:max-content;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 #toast:not(.on){visibility:hidden;box-shadow:none;transition:transform .45s,visibility 0s .45s}
 #toast.on{transform:translate(-50%,0)}

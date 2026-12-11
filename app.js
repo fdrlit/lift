@@ -260,7 +260,7 @@ function chart(pts, unit = '') {
   const lx = v => Math.min(W - 22, Math.max(22, v));
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="График прогресса">
    <line x1="0" x2="${W}" y1="${H - pb + 6}" y2="${H - pb + 6}" stroke="var(--line)"/>
-   <path d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+   <path class="ln" pathLength="1" d="${d}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
    ${L.length <= 14 ? L.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.5" fill="var(--acc)" opacity=".55"/>`).join('') : ''}
    ${pts.map((p, i) => p.m ? `<circle cx="${P[i][0]}" cy="${P[i][1]}" r="3.5" fill="var(--bg)" stroke="var(--acc)" stroke-width="1.5" stroke-dasharray="2 1.5"/>` : '').join('')}
    <circle cx="${last[0]}" cy="${last[1]}" r="4" fill="var(--acc)"/>
@@ -906,7 +906,7 @@ function ibSpark(k) {
   const v = ibList().map(r => ibV(r, k)).filter(x => x != null); if (v.length < 2) return '';
   const W = 76, H = 26, a = Math.min(...v), b = Math.max(...v), y = x => b === a ? H / 2 : 3 + (1 - (x - a) / (b - a)) * (H - 6);
   const P = v.map((x, i) => [(i / (v.length - 1) * (W - 4) + 2).toFixed(1), y(x).toFixed(1)]);
-  return `<svg class="spark" viewBox="0 0 ${W} ${H}"><polyline points="${P.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${P.at(-1)[0]}" cy="${P.at(-1)[1]}" r="2.4" fill="currentColor"/></svg>`;
+  return `<svg class="spark" viewBox="0 0 ${W} ${H}"><polyline pathLength="1" points="${P.join(' ')}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${P.at(-1)[0]}" cy="${P.at(-1)[1]}" r="2.4" fill="currentColor"/></svg>`;
 }
 // силуэт: значения у рук, ног и торса; насыщенность — % от нормы, подпись — изменение
 function ibBody(cur, base, kind) {
@@ -917,12 +917,13 @@ function ibBody(cur, base, kind) {
   return `<div class="body">
     ${lab('la', 'Левая рука', 'l1')}${lab('ra', 'Правая рука', 'r1')}
     <svg class="fig" viewBox="0 0 120 250" aria-hidden="true">
-      <circle cx="60" cy="20" r="15" fill="var(--bg3)"/>
-      <rect x="34" y="40" width="52" height="92" rx="16" fill="${fill('tr')}"/>
-      <rect x="12" y="44" width="18" height="86" rx="9" fill="${fill('la')}"/>
-      <rect x="90" y="44" width="18" height="86" rx="9" fill="${fill('ra')}"/>
-      <rect x="36" y="136" width="22" height="108" rx="11" fill="${fill('ll')}"/>
-      <rect x="62" y="136" width="22" height="108" rx="11" fill="${fill('rl')}"/>
+      <circle cx="60" cy="17" r="14" fill="var(--bg3)"/>
+      <rect x="54" y="28" width="12" height="12" rx="5" fill="var(--bg3)"/>
+      <rect x="33" y="38" width="54" height="96" rx="19" fill="${fill('tr')}"/>
+      <rect x="14" y="43" width="17" height="86" rx="8.5" fill="${fill('la')}" transform="rotate(7 22 43)"/>
+      <rect x="89" y="43" width="17" height="86" rx="8.5" fill="${fill('ra')}" transform="rotate(-7 98 43)"/>
+      <rect x="36" y="138" width="22" height="106" rx="11" fill="${fill('ll')}"/>
+      <rect x="62" y="138" width="22" height="106" rx="11" fill="${fill('rl')}"/>
     </svg>
     ${lab('ll', 'Левая нога', 'l2')}${lab('rl', 'Правая нога', 'r2')}
     <div class="bl tr"><span>Торс</span><b class="n">${f2(seg.tr.kg)}<small> кг</small></b>${d('tr')}<i>${f1(seg.tr.pct)} %</i></div>
@@ -956,13 +957,13 @@ SH.ib = s => {
   const mode = s.chart || 'muscle', body = s.body || 'muscle';
   const MET = {muscle:['Мышцы', ' кг'], fatPct:['Жир', ' %'], fatKg:['Жир', ' кг'], weight:['Вес', ' кг'], visceral:['Висцеральный', ''], score:['Оценка InBody', '']};
   const pts = all.filter(r => ibV(r, mode) != null).map(r => ({t:ibT(r), v:ibV(r, mode)}));
-  const card = k => { const [l, u] = MET[k]; return `<button class="ibc ${mode === k ? 'on' : ''}" data-a="ibChart" data-v="${k}"><span>${l}${u.trim() === '%' ? ', %' : u.trim() === 'кг' ? ', кг' : ''}</span><b class="n">${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}</b><span class="row" style="justify-content:space-between">${ibDelta(cur, base, k) || '<em class="dl"></em>'}${ibSpark(k)}</span></button>`; };
+  const card = k => { const [l, u] = MET[k]; return `<button class="ibc ${mode === k ? 'on' : ''}" data-a="ibChart" data-v="${k}"><span>${l}${u.trim() === '%' ? ', %' : u.trim() === 'кг' ? ', кг' : ''}</span><b class="n" ${ibV(cur, k) == null ? '' : `data-cnt="${Math.round(ibV(cur, k) * 10) / 10}"`}>${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}</b><span class="row" style="justify-content:space-between">${ibDelta(cur, base, k) || '<em class="dl"></em>'}${ibSpark(k)}</span></button>`; };
   // полоса состава: мышцы, жир, остальное (вода, кости, органы)
   const W = ibV(cur, 'weight'), M = ibV(cur, 'muscle'), F = cur.fatKg, R = W && M && F ? W - M - F : null;
   const comp = R > 0 ? `<div class="comp"><i style="width:${M / W * 100}%"></i><i style="width:${F / W * 100}%"></i><i style="width:${R / W * 100}%"></i></div>
-    <div class="compl"><span><i class="c1"></i>Мышцы <b class="n">${f1(M)}</b></span><span><i class="c2"></i>Жир <b class="n">${f1(F)}</b></span><span><i class="c3"></i>Остальное <b class="n">${f1(R)}</b></span></div>` : '';
-  const notes = ibNotes(cur, base);
-  return `<div class="ibhead"><div><h3>Состав тела</h3><p>InBody · DDX</p></div></div>
+    <div class="compl"><span><em><i class="c1"></i>Мышцы</em><b class="n">${f1(M)}<small> кг</small></b></span><span><em><i class="c2"></i>Жир</em><b class="n">${f1(F)}<small> кг</small></b></span><span><em><i class="c3"></i>Остальное</em><b class="n">${f1(R)}<small> кг</small></b><em class="h">вода, кости, органы</em></span></div>` : '';
+  const notes = ibNotes(cur, base), anim = s._new || s.anim; s.anim = false;
+  return `<div class="ibv ${anim ? 'anim' : ''}"><div class="ibhead"><div><h3>Состав тела</h3><p>InBody · DDX</p></div></div>
   <div class="ibdates">${full.map(r => `<button class="${r.date === cur.date ? 'on' : ''}" data-a="ibCur" data-v="${r.date}"><b class="n">${+r.date.slice(8, 10)}</b><span>${MONTHS_ACC[+r.date.slice(5, 7) - 1].slice(0, 3)}</span></button>`).join('')}</div>
   <section class="ibhero">
     <h2>${h}</h2><p>${sub}</p>
@@ -975,7 +976,7 @@ SH.ib = s => {
   ${cur.segMuscle ? `<div class="sec"><h2>По частям тела</h2></div>
   <div class="seg" style="margin-top:4px"><button class="${body === 'muscle' ? 'on' : ''}" data-a="ibBodyK" data-v="muscle">Мышцы</button><button class="${body === 'fat' ? 'on' : ''}" data-a="ibBodyK" data-v="fat">Жир</button></div>
   ${ibBody(cur, base, body)}
-  <p class="note" style="text-align:center;margin-top:6px">Насыщенность цвета — % от нормы для твоего роста</p>` : ''}
+  <p class="note" style="text-align:center;margin-top:6px">Чем ярче цвет — тем выше % от нормы</p>` : ''}
   <div class="sec"><h2>Нормы</h2></div>
   <div class="rgs-wrap">${ibRange(cur, 'muscle', 'Мышцы', ' кг')}${ibRange(cur, 'fatPct', 'Жир', ' %')}${ibRange(cur, 'water', 'Вода', ' л')}${ibRange(cur, 'protein', 'Белок', ' кг')}${ibRange(cur, 'bones', 'Кости', ' кг')}${ibRange(cur, 'ffm', 'Безжировая масса', ' кг')}${ibRange(cur, 'visceral', 'Висцеральный жир', '')}${ibRange(cur, 'bmi', 'Индекс массы тела', '')}</div>
   ${cur.bmr ? `<div class="sec"><h2>Энергия</h2></div><div class="ibgrid e">
@@ -983,8 +984,17 @@ SH.ib = s => {
     <div class="ibc"><span>Суточная норма</span><b class="n">${cur.kcal || '—'}</b><span>ккал</span></div></div>` : ''}
   <button class="sec ibmore" data-a="ibAll"><h2>Все замеры · ${all.length}</h2>${ico(s.all ? 'up' : 'down')}</button>
   ${s.all ? `<div class="list">${[...all].reverse().map(r => `<div class="li" style="min-height:52px"><div class="grow"><div class="t">${ibD(r.date)}${r.kind === 'hist' ? '<span class="cyct" style="color:var(--mut);border-color:var(--line)">из истории</span>' : ''}</div><div class="s">${f1(r.muscle.v)} кг мышц · ${f1(r.fatPct.v)} % жира · ${f1(r.weight.v)} кг</div></div><button class="ib" style="color:var(--mut2)" data-a="ibDel" data-v="${r.date}" aria-label="Удалить замер">${ico('trash')}</button></div>`).join('')}</div>` : ''}
-  <a class="btn sec2" href="https://t.me/${IB_BOT}" target="_blank" rel="noopener" style="margin-top:22px;text-decoration:none">Прислать новый отчёт в бот</a>`;
+  <a class="btn sec2" href="https://t.me/${IB_BOT}" target="_blank" rel="noopener" style="margin-top:22px;text-decoration:none">Прислать новый отчёт в бот</a></div>`;
 };
+// цифры в карточках досчитываются до значения (только при появлении, без «Уменьшения движения»)
+function ibCount() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('#sheets .ibv.anim [data-cnt]').forEach(el => {
+    const to = +el.dataset.cnt, dec = (el.dataset.cnt.split('.')[1] || '').length, t0 = performance.now(), dur = 650;
+    const step = now => { const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = (to * e).toFixed(dec).replace('.', ','); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+  });
+}
 function ibProfileCard() {
   const full = ibFull(), key = db.settings.ibKey;
   if (!key || !full.length) return `<button class="mcard" data-a="ibOpen" style="margin-top:0"><span class="grow"><span class="eyebrow">InBody · DDX</span><b>${key && db.settings.ibLinked ? 'Бот подключён — пришли ему PDF' : 'Подключить отчёты InBody'}</b></span>${ico('right')}</button>`;
@@ -1187,14 +1197,14 @@ A.goal = el => { db.settings.goal = Math.min(7, Math.max(1, db.settings.goal + +
 A.restDef = el => { db.settings.rest = +el.dataset.v; save(); render(); };
 A.tgl = el => { const k = el.dataset.v; db.settings[k] = !db.settings[k]; save(); render(); if (k === 'wake') db.settings.wake ? wake() : releaseWake(); };
 A.theme = el => { db.settings.theme = el.dataset.v; save(); render(); };
-A.ibOpen = () => { openSheet({t:'ib', full:true, vs:'prev'}); ibSync(true); };
+A.ibOpen = () => { openSheet({t:'ib', full:true, vs:'prev'}); ibCount(); ibSync(true); };
 A.ibConnect = el => {
   if (!db.settings.ibKey) { const a = new Uint8Array(18); crypto.getRandomValues(a); db.settings.ibKey = [...a].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b % 57]).join('') + 'Lf'; save(); }
   el.href = `https://t.me/${IB_BOT}?start=${db.settings.ibKey}`; // ссылка открывается штатно (в PWA iOS — в Telegram)
   setTimeout(() => refreshTop(), 300);
 };
-A.ibCur = el => { topS().cur = el.dataset.v; refreshTop(); };
-A.ibVs = el => { topS().vs = el.dataset.v; refreshTop(); };
+A.ibCur = el => { const s = topS(); if (s.cur === el.dataset.v) return; s.cur = el.dataset.v; s.anim = true; refreshTop(); ibCount(); haptic(); };
+A.ibVs = el => { const s = topS(); s.vs = el.dataset.v; s.anim = true; refreshTop(); ibCount(); };
 A.ibChart = el => { topS().chart = el.dataset.v; refreshTop(); };
 A.ibBodyK = el => { topS().body = el.dataset.v; refreshTop(); };
 A.ibAll = () => { const t = topS(); t.all = !t.all; refreshTop(); };
