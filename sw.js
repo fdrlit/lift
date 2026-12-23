@@ -11,6 +11,12 @@ self.addEventListener('install', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
+// конец отдыха: сервер присылает пустой сигнал, текст — здесь. iPhone требует показывать уведомление на каждый сигнал
+self.addEventListener('push', e => e.waitUntil(self.registration.showNotification('Отдых закончился', {body:'Пора делать следующий подход', tag:'rest', renotify:true, icon:'icons/icon-192.png'})));
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({type:'window', includeUncontrolled:true}).then(l => l.length ? l[0].focus() : self.clients.openWindow('./')));
+});
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
