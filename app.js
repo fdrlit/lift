@@ -188,8 +188,9 @@ if (loadProblem === 'restored') ls(KEY, JSON.stringify(db));
   } catch {}
   if (raw && !loadProblem) ls(BAK, JSON.stringify({day:today, t:Date.now(), data:JSON.parse(raw)}));
 })();
-let saveT, saveFail = false;
+let saveT, saveFail = false, underKey = '';
 function save() {
+  underKey = null; // данные изменились — копия прошлой вкладки устарела
   clearTimeout(saveT); saveT = null;
   const ok = ls(KEY, JSON.stringify(db));
   if (!ok && !saveFail) toast('Не получилось сохранить: память телефона заполнена. Сделай копию в профиле.');
@@ -393,7 +394,7 @@ function vHist() {
     out += `<button class="hrow" data-a="woInfo" data-id="${w.id}">
       <div class="d"><b class="n">${new Date(w.start).getDate()}</b><span>${fDate(w.start, {weekday:'short'})}</span></div>
       <div style="min-width:0"><h3 class="ell">${esc(w.name)}</h3>
-      <div class="m">${isPer(w.start) ? '<span class="cyct" style="margin:0 6px 0 0">цикл</span>' : ''}${fDur(w.end - w.start)} · ${v} ${u} · ${woSets(w)} ${plural(woSets(w), 'подход', 'подхода', 'подходов')}${prs ? ` · <span class="acc">${prs} ${plural(prs, 'рекорд', 'рекорда', 'рекордов')}</span>` : ''}</div>
+      <div class="m">${isPer(w.start) ? '<span class="cyct" style="margin:0 6px 0 0">цикл</span>' : ''}${fDur(w.end - w.start)} · ${v} ${u}${prs ? '' : ` · ${woSets(w)} ${plural(woSets(w), 'подход', 'подхода', 'подходов')}`}${prs ? ` · <span class="acc">${prs} ${plural(prs, 'рекорд', 'рекорда', 'рекордов')}</span>` : ''}</div>
       ${w.items.slice(0, 4).map(it => { const e = exById(it.ex), ws = workSets(it), b = ws.reduce((x, s) => score(s, e.k) > score(x, e.k) ? s : x, ws[0] || it.sets[0]); return `<div class="x"><span class="ell">${esc(e.name)}</span><span class="n">${b ? fSet(b, e.k) : ''}</span></div>`; }).join('')}
       ${w.items.length > 4 ? `<div class="x mut">ещё ${w.items.length - 4}</div>` : ''}</div>
     </button>`;
@@ -1139,68 +1140,91 @@ const clearSheets = () => { if (ui.sheets.length) dropSheets([...ui.sheets]); };
 function closeSheet(n = 1) {
   const gone = ui.sheets.filter(s => !s._out).slice(-n);
   gone.forEach(s => { s._out = true; s._el?.classList.add('out'); });
-  return new Promise(r => setTimeout(() => { dropSheets(gone); r(); }, 210));
+  return new Promise(r => setTimeout(() => { dropSheets(gone); r(); }, 250));
 }
 const refreshTop = () => renderSheets();
 
-// свайп шторки вниз
-let drag = null;
+// ---------- жесты: шторка вниз и «назад» вправо
+// Палец ведёт слой напрямую (не чаще кадра), после отпускания слой доезжает с той же скоростью, с какой его вели.
+const GLIDE = 'cubic-bezier(.25,.8,.3,1)', GLIDE_SLOPE = 3.2; // начальный наклон кривой .8/.25
+let gest = null, settle = null;
+function glide(set, left, v, done) { // set(время) — включить переход к конечной точке; left — сколько px осталось
+  const ms = Math.round(Math.min(360, Math.max(170, v > .05 ? left * GLIDE_SLOPE / v : 320)));
+  set(`${ms}ms ${GLIDE}`);
+  const end = () => { if (settle !== end) return; settle = null; clearTimeout(t); done(); }, t = setTimeout(end, ms + 20);
+  settle = end;
+}
+// прошлая вкладка заранее лежит под текущей, чтобы первый кадр свайпа не ждал отрисовки
+function primeUnder() {
+  const u = $('#under'), v = ui.tab === 'home' ? '' : prevTab(); if (underKey === v) return;
+  underKey = v; u.innerHTML = v ? VIEWS[v]() : ''; u.style.paddingBottom = $('#main').style.paddingBottom; u.scrollTop = v ? ui.tops[v] || 0 : 0;
+}
 document.addEventListener('touchstart', e => {
-  const sh = e.target.closest('.sheet'); if (!sh || sh.scrollTop > 0 || e.target.closest('input,.filters,.grip,.ibdates')) return;
-  drag = {sh, y:e.touches[0].clientY, dy:0, on:false};
+  settle?.(); gest = null;
+  const t = e.touches[0], at = q => e.target.closest(q), edge = t.clientX <= 30;
+  if (e.touches.length > 1 || sortSt || at('.grip,#rest,#toast,#tabs,#mini,.sw.out')) return;
+  const s = topS(), kind = s ? 'sheet' : ui.woOpen && db.active ? 'wo' : ui.tab !== 'home' ? 'tab' : '', free = !at('input,.filters,.ibdates');
+  if (!kind) return;
+  const el = s ? s._el.querySelector('.sheet') : $(kind === 'wo' ? '#wo' : '#main');
+  if (kind === 'tab') primeUnder();
+  gest = {kind, s, el, right:kind === 'wo' ? edge : edge || free, down:!!s && free && el.scrollTop <= 0, x:t.clientX, y:t.clientY, dir:'', d:0, raf:0, log:[]};
 }, {passive:true});
+function gestDraw() {
+  const g = gest; if (!g) return; g.raf = 0;
+  const p = Math.min(1, g.d / g.size);
+  g.el.style.transform = g.dir === 'x' ? `translate3d(${g.d}px,0,0)` : `translate3d(0,${g.d}px,0)`;
+  if (g.s) g.s._el.firstChild.style.opacity = 1 - p;
+  if (g.kind === 'tab') { $('#under').style.transform = `translate3d(${(p - 1) * 25}%,0,0)`; $('#dim').style.opacity = (1 - p) * .1; }
+}
 document.addEventListener('touchmove', e => {
-  if (!drag) return; drag.dy = e.touches[0].clientY - drag.y;
-  if (drag.dy > 0 && drag.sh.scrollTop <= 0) { drag.on = true; drag.sh.style.transition = 'none'; drag.sh.style.transform = `translateY(${drag.dy}px)`; }
-  else if (drag.on) { drag.on = false; drag.sh.style.transform = ''; }
-}, {passive:true});
-const dragEnd = ok => {
-  if (!drag) return; const {sh, dy, on} = drag; drag = null; if (!on) return;
-  sh.style.transition = 'transform .25s';
-  const s = ui.sheets[[...document.querySelectorAll('#sheets .sheet')].indexOf(sh)];
-  if (ok && dy > 110 && s && !s._out) { s._out = true; sh.style.transform = 'translateY(100%)'; setTimeout(() => dropSheets([s]), 200); }
-  else sh.style.transform = '';
-};
-document.addEventListener('touchend', () => dragEnd(true)); document.addEventListener('touchcancel', () => dragEnd(false));
-
-// свайп вправо = назад: шторка закрывается, тренировка сворачивается, вкладка возвращается к прошлой.
-// На шторках и вкладках — с любого места, на экране тренировки — только от левого края, чтобы не задеть случайно.
-let bk = null;
-document.addEventListener('touchstart', e => {
-  bk = null; const t = e.touches[0], at = q => e.target.closest(q), edge = t.clientX <= 30;
-  if (e.touches.length > 1 || sortSt || at('.grip,#rest,#toast,#tabs,#mini,.sw.out') || (!edge && at('input,.filters,.ibdates'))) return;
-  const s = topS(), kind = s ? 'sheet' : ui.woOpen && db.active ? 'wo' : ui.tab !== 'home' ? 'tab' : '';
-  if (!kind || (kind === 'wo' && !edge)) return;
-  bk = {kind, s, el:s ? s._el.querySelector('.sheet') : $(kind === 'wo' ? '#wo' : '#main'), x:t.clientX, y:t.clientY, t0:Date.now(), dx:0, on:false};
-}, {passive:true});
-document.addEventListener('touchmove', e => {
-  if (!bk) return; if (sortSt) { bk = null; return; }
-  const dx = e.touches[0].clientX - bk.x, dy = e.touches[0].clientY - bk.y, el = bk.el;
-  if (!bk.on) {
-    if (Math.hypot(dx, dy) < 10) return;
-    if (dx <= 0 || dx < Math.abs(dy) * 1.5) { bk = null; return; } // это прокрутка
-    bk.on = true; drag = null; cancelPress(); document.activeElement?.blur?.();
-    bk.s?._el.classList.remove('in'); el.style.transition = 'none'; el.classList.add('sliding');
-    if (bk.kind === 'tab') { const u = $('#under'), v = prevTab(); u.innerHTML = VIEWS[v](); u.classList.add('on'); u.scrollTop = ui.tops[v] || 0; }
+  const g = gest; if (!g) return; if (sortSt) { gest = null; return; }
+  const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+  if (!g.dir) {
+    if (Math.hypot(dx, dy) < 7) return;
+    const ax = Math.abs(dx), ay = Math.abs(dy);
+    if (g.right && dx > 0 && ax > ay * 1.2) g.dir = 'x';
+    else if (g.down && dy > 0 && ay > ax) g.dir = 'y';
+    else { gest = null; return; } // обычная прокрутка
+    g.x = t.clientX; g.y = t.clientY; // отсчёт с этого места — слой не прыгает под палец
+    g.size = g.dir === 'x' ? innerWidth : g.el.offsetHeight;
+    cancelPress(); if (/INPUT/.test(document.activeElement?.tagName)) document.activeElement.blur();
+    g.s?._el.classList.remove('in'); if (g.s) g.s._el.firstChild.style.transition = 'none';
+    g.el.style.transition = 'none'; g.el.style.willChange = 'transform'; document.body.classList.add('swiping');
   }
   if (e.cancelable) e.preventDefault();
-  bk.dx = Math.max(0, dx - 10); el.style.transform = `translateX(${bk.dx}px)`;
-  if (bk.s) bk.s._el.firstChild.style.opacity = 1 - bk.dx / innerWidth;
+  g.d = Math.max(0, g.dir === 'x' ? t.clientX - g.x : t.clientY - g.y);
+  g.log.push([performance.now(), g.d]); if (g.log.length > 6) g.log.shift();
+  if (!g.raf) g.raf = requestAnimationFrame(gestDraw);
 }, {passive:false});
-function backEnd(ok) {
-  if (!bk) return; const {kind, s, el, dx, on, t0} = bk; bk = null; if (!on) return;
-  const go = ok && (dx > innerWidth * .32 || (dx > 36 && dx / (Date.now() - t0) > .45));
-  el.style.transition = 'transform .26s cubic-bezier(.22,1,.36,1)'; el.style.transform = go ? 'translateX(100%)' : 'translateX(0)';
-  if (s) { const sc = s._el.firstChild; sc.style.transition = 'opacity .26s'; sc.style.opacity = go ? 0 : 1; if (go) { s._out = true; s._el.style.pointerEvents = 'none'; } }
-  setTimeout(() => {
-    if (go && s) { dropSheets([s]); return; }
+function gestEnd(ok) {
+  const g = gest; gest = null; if (!g || !g.dir) return; cancelAnimationFrame(g.raf);
+  const {kind, s, el, dir, d, size, log} = g, now = performance.now();
+  // скорость — по последним 100 мс: важно, как отпустили, а не сколько вели
+  const a = log.find(x => now - x[0] < 100), b = log.at(-1), v = a && b && b[0] > a[0] ? (b[1] - a[1]) / (b[0] - a[0]) : 0;
+  const go = ok && (v > .35 || (d > size * (dir === 'x' ? .4 : .3) && v > -.1));
+  const u = $('#under'), dim = $('#dim');
+  if (go && s) { s._out = true; s._el.style.pointerEvents = 'none'; }
+  glide(tr => {
+    el.style.transition = 'transform ' + tr; el.style.transform = dir === 'x' ? `translate3d(${go ? '100%' : 0},0,0)` : `translate3d(0,${go ? '100%' : 0},0)`;
+    if (s) { const sc = s._el.firstChild; sc.style.transition = 'opacity ' + tr; sc.style.opacity = go ? 0 : 1; }
+    if (kind === 'tab') { u.style.transition = 'transform ' + tr; dim.style.transition = 'opacity ' + tr; u.style.transform = `translate3d(${go ? 0 : -25}%,0,0)`; dim.style.opacity = go ? 0 : .1; }
+  }, go ? size - d : d, Math.abs(v), () => {
+    const clean = () => {
+      el.style.transition = 'none'; el.style.transform = ''; el.style.willChange = ''; void el.offsetWidth; el.style.transition = '';
+      u.style.transition = u.style.transform = dim.style.transition = dim.style.opacity = ''; document.body.classList.remove('swiping');
+    };
+    if (go && s) { dropSheets([s]); document.body.classList.remove('swiping'); return; }
     if (go && kind === 'wo') { ui.woOpen = false; render(); }
-    if (go && kind === 'tab') { const v = prevTab(); ui.back.pop(); goTab(v); }
-    el.style.transition = 'none'; el.style.transform = ''; el.classList.remove('sliding'); void el.offsetWidth; el.style.transition = '';
-    const u = $('#under'); u.classList.remove('on'); u.innerHTML = '';
-  }, 270);
+    if (go && kind === 'tab') { // новая вкладка рисуется за краем экрана, и только готовая встаёт на место своей копии
+      const y = u.scrollTop, v = prevTab(); ui.back.pop(); goTab(v); $('#main').scrollTop = y;
+      let once = false; const put = () => { if (once) return; once = true; if (settle === put) settle = null; clean(); primeSoon(); };
+      settle = put; requestAnimationFrame(() => requestAnimationFrame(put)); setTimeout(put, 80); return;
+    }
+    clean();
+  });
 }
-document.addEventListener('touchend', () => backEnd(true)); document.addEventListener('touchcancel', () => backEnd(false));
+const primeSoon = () => setTimeout(() => { if (!gest && !settle) primeUnder(); }, 500);
+document.addEventListener('touchend', () => gestEnd(true)); document.addEventListener('touchcancel', () => gestEnd(false));
 
 // лёгкий отклик: Android — vibrate, iPhone (iOS 18+) — переключатель-switch даёт системный тактильный щелчок
 const hapticEl = (() => { const l = document.createElement('label'); l.setAttribute('aria-hidden', 'true'); l.style.cssText = 'position:fixed;left:-99px;top:0;opacity:0;pointer-events:none'; l.innerHTML = '<input type="checkbox" switch tabindex="-1">'; document.body.appendChild(l); return l; })();
@@ -1242,9 +1266,9 @@ A.mNav = el => { const s = topS(), keys = monthKeys(), i = keys.indexOf(s.k ?? k
 A.tab = el => {
   const v = el.dataset.v; if (v === 'me') ibSync();
   if (ui.tab === v) { $('#main').scrollTo({top:0, behavior:'smooth'}); return; }
-  ui.back = [...ui.back.filter(x => x !== v), ui.tab].slice(-6); goTab(v); enter();
+  ui.back = [...ui.back.filter(x => x !== v), ui.tab].slice(-6); goTab(v); enter(); primeSoon();
 };
-function goTab(v) { ui.tops[ui.tab] = $('#main').scrollTop; ui.tab = v; render(); $('#main').scrollTop = ui.tops[v] || 0; }
+function goTab(v) { ui.tops[ui.tab] = $('#main').scrollTop; ui.tab = v; render(); $('#main').scrollTop = ui.tops[v] || 0; underKey = null; }
 const prevTab = () => ui.back.at(-1) || 'home';
 A.close = el => {
   const tip = topS()?.full && el?.closest('.grab') && !db.settings.swipeTip;
@@ -1471,7 +1495,7 @@ let sortSt = null, lpT = null, lpY = 0, lpItem = null, sortEndAt = 0;
 const sortKids = box => [...box.children].filter(el => el.dataset.e !== undefined);
 function sortBegin(item, y) {
   const box = item.parentNode, scroller = box.closest('.wobody, .sheet') || box;
-  drag = null; if (lpItem) { lpItem.classList.remove('pressing'); lpItem = null; }
+  gest = null; if (lpItem) { lpItem.classList.remove('pressing'); lpItem = null; }
   box.classList.add('sorting'); item.classList.add('dragging');
   const r = item.getBoundingClientRect(); scroller.scrollTop += (r.top + r.height / 2) - y;
   sortSt = {item, box, scroller, y, t0:performance.now(), swapAt:0, raf:0};
