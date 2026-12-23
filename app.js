@@ -91,9 +91,9 @@ const GROUPS = {glutes:'Ягодицы',legs:'Ноги',back:'Спина',chest:
 // [ключ, название, фон, текст, акцент] — полные токены в index.html
 const THEMES = [
   ['auto','Как в системе','#FFFFFF','#0F1013','#2F54EB'], ['light','Светлая','#FFFFFF','#0F1013','#2F54EB'], ['dark','Тёмная','#0B0C0E','#F2F3F5','#8197FF'],
-  ['blush','Пудра','#FBF3F4','#3A2228','#D9668A'], ['sakura','Сакура','#FFF5F8','#4A1F33','#E4579A'], ['peony','Пион','#FDF0F3','#5B1730','#C2185B'],
-  ['marsh','Зефир','#FFF8FA','#2E2430','#F07FA8'], ['rosegold','Розовое золото','#FAF2EF','#3B2420','#C9776B'], ['flamingo','Фламинго','#FFF1F3','#4D0F22','#FF4F7B'],
-  ['nightrose','Ночная роза','#1A1014','#FBE9EF','#FF8FB1'],
+  ['blush','Пудра','#F9F5F6','#3A2228','#D9668A'], ['sakura','Сакура','#FCF8F9','#4A1F33','#E4579A'], ['peony','Пион','#F9F4F5','#5B1730','#C2185B'],
+  ['marsh','Зефир','#FDFAFB','#2E2430','#F07FA8'], ['rosegold','Розовое золото','#F7F3F2','#3B2420','#C9776B'], ['flamingo','Фламинго','#FBF5F6','#4D0F22','#FF4F7B'],
+  ['nightrose','Ночная роза','#171315','#FBE9EF','#FF8FB1'],
 ];
 
 // ---------- утилиты
@@ -279,6 +279,27 @@ function chart(pts, unit = '') {
 const numU = (v, u) => `${v}<small>${u}</small>`;
 const volParts = v => v >= 10000 ? [f1(v / 1000), 'т'] : [Math.round(v).toLocaleString('ru-RU'), 'кг'];
 
+// штанга недели: каждая тренировка вешает пару блинов, пустые места — сколько осталось до цели
+function weekBar(n, goal, streak) {
+  const slots = Math.min(7, Math.max(goal, n)), H = [92, 92, 78, 66, 56, 48, 40], pw = slots > 5 ? 13 : 17, step = pw + 3, cy = 50, W = 353, sleeve = 7 * 16 + 14, mid = W / 2, inn = mid - sleeve - 6;
+  const col = i => i % 3 === 0 ? 'var(--acc)' : i % 3 === 1 ? 'var(--tx)' : 'color-mix(in srgb,var(--acc) 45%,var(--tx))';
+  const plate = (i, side) => {
+    const h = H[i], x = side > 0 ? mid + inn + 12 + i * step : mid - inn - 12 - i * step - pw, y = cy - h / 2;
+    if (i >= n) return `<rect x="${x + .5}" y="${y + .5}" width="${pw - 1}" height="${h - 1}" rx="4" fill="none" stroke="var(--mut2)"/>`;
+    return `<g class="pl ${side > 0 ? 'r' : 'l'}" style="animation-delay:${.12 + i * .05}s"><rect x="${x}" y="${y}" width="${pw}" height="${h}" rx="4" fill="${col(i)}"/><rect x="${x}" y="${y}" width="${pw}" height="${h}" rx="4" fill="url(#plg)"/><rect x="${x + pw / 2 - .75}" y="${y + 6}" width="1.5" height="${h - 12}" rx=".75" fill="#fff" opacity=".16"/></g>`;
+  };
+  const both = Array.from({length:slots}, (_, i) => plate(i, 1) + plate(i, -1)).join('');
+  const left = goal - n;
+  return `<div class="bar"><svg viewBox="0 0 ${W} 100" role="img" aria-label="${n} из ${goal} тренировок на этой неделе">
+    <defs><linearGradient id="plg" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".2"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient>
+    <pattern id="knr" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 4 4 0M0 0l4 4" stroke="#000" stroke-opacity=".22" stroke-width=".7"/></pattern></defs>
+    <rect x="2" y="${cy - 5}" width="${W - 4}" height="10" rx="3" fill="var(--mut2)"/><rect x="2" y="${cy - 5}" width="${W - 4}" height="10" rx="3" fill="url(#plg)"/>
+    <rect x="${mid - inn}" y="${cy - 3.5}" width="${inn * 2}" height="7" fill="var(--mut)"/><rect x="${mid - inn + 8}" y="${cy - 3.5}" width="${inn * 2 - 16}" height="7" fill="url(#knr)"/>
+    <rect x="${mid - inn - 8}" y="${cy - 10}" width="8" height="20" rx="2" fill="var(--mut)"/><rect x="${mid + inn}" y="${cy - 10}" width="8" height="20" rx="2" fill="var(--mut)"/>
+    ${both}</svg>
+    <p><span><b>${n} из ${goal}</b> на этой неделе</span><span>${left <= 0 ? 'Цель выполнена' : streak > 1 ? `${streak} ${plural(streak, 'неделя', 'недели', 'недель')} подряд` : ''}</span></p></div>`;
+}
+
 // ---------- экраны
 function vHome() {
   const S = db.settings, now = Date.now(), wk = weekStart(now), day = 864e5;
@@ -298,10 +319,9 @@ function vHome() {
   const a = db.active;
   const days = Array.from({length:7}, (_, i) => { const d = new Date(wk); d.setDate(d.getDate() + i); return d; });
   return `
-  <div class="eyebrow toprow"><span>${cap(fDate(now, {weekday:'long', day:'numeric', month:'long'}))}</span>${streak > 1 ? `<span class="streak">${streak} ${plural(streak, 'неделя', 'недели', 'недель')} подряд</span>` : ''}</div>
-  <h1>${S.name ? 'Привет, ' + esc(S.name) : 'Привет'}</h1>
+  <h1>${cap(fDate(now, {weekday:'long'}))}, ${fDate(now)}</h1>
+  ${weekBar(wkW.length, S.goal, streak)}
   <div class="week">${days.map((d, i) => `<button class="wd ${trained.has(d.toDateString()) ? 'on' : ''} ${d > today ? 'fut' : ''} ${d.getTime() === today.getTime() ? 'today' : ''}" data-a="day" data-t="${d.getTime()}" aria-label="${fDate(d)}"><span>${['Пн','Вт','Ср','Чт','Пт','Сб','Вс'][i]}</span><b class="n">${d.getDate()}</b>${isPer(d) ? '<i class="cyc" aria-label="месячные"></i>' : ''}</button>`).join('')}</div>
-  <p class="weeknote"><b>${wkW.length} из ${S.goal}</b> на этой неделе${left <= 0 ? ' — цель выполнена' : wkW.length ? ` · ещё ${left} до цели` : ''}</p>
   ${a ? `<button class="btn" data-a="openWo">Вернуться к тренировке</button>` : `<button class="btn" data-a="startMenu">Начать тренировку</button>`}
   ${notices(ios, standalone)}
   ${db.workouts.length ? `<div class="sec" style="margin-top:34px"><h2>В ${MONTHS_PREP[new Date().getMonth()]}</h2></div><div class="figs" style="margin-top:0;border:0;padding-top:4px">
@@ -854,7 +874,7 @@ SH.sum = s => {
   return `<div class="sum"><p class="mut" style="font-size:15px">Сохранено · ${db.workouts.length}-я тренировка</p>
     <h2 class="sumh">${head}</h2>
     <div class="big n" style="margin-top:18px">${v}<small>${u}</small></div><p class="mut" style="font-size:14px">поднято за тренировку${dv > 0 ? ` · <span class="acc">${sgn(dv)}%</span> к прошлому разу` : ''}</p></div>
-  <div class="figs"><div><b class="n">${numU(Math.max(1, Math.round((w.end - w.start) / 60000)), 'мин')}</b><span>время</span></div><div><b class="n">${woSets(w)}</b><span>подходов</span></div><div><b class="n">${wk}/${goal}</b><span>${wk >= goal ? 'цель недели ✓' : 'цель недели'}</span></div></div>
+  <div class="figs"><div><b class="n">${numU(Math.max(1, Math.round((w.end - w.start) / 60000)), 'мин')}</b><span>время</span></div><div><b class="n">${woSets(w)}</b><span>подходов</span></div><div><b class="n">${wk}/${goal}</b><span>${wk >= goal ? 'цель недели выполнена' : 'цель недели'}</span></div></div>
   ${per ? '<p class="note cycnote">Дни цикла: сила в это время обычно ниже — это физиология, не откат. Такие тренировки не участвуют в сравнениях и целях, прогресс не страдает.</p>' : ''}
   <p class="note" style="margin-top:12px">${wk >= goal ? 'Цель недели выполнена. Всё, что дальше, — сверх плана.' : `Ещё ${goal - wk} ${plural(goal - wk, 'тренировка', 'тренировки', 'тренировок')} — и неделя закрыта.`}</p>
   ${prs.length ? `<div class="sec" style="margin-top:30px"><h2>Новые рекорды</h2></div><div class="list">${prs.map(p => `<div class="li"><div class="grow t ell">${esc(p.e.name)}</div><span class="v n">${fSet(p.st, p.e.k)}${PR}</span></div>`).join('')}</div>` : ''}
@@ -942,8 +962,8 @@ function ibHeadline(cur, base) {
   const days = Math.round((ibT(cur) - ibT(base)) / 864e5);
   const per = `За ${days} ${plural(days, 'день', 'дня', 'дней')}: `;
   const m = `мышцы ${dm >= 0 ? '+' : '−'}${f1(Math.abs(dm))} кг`, f = `жир ${df >= 0 ? '+' : '−'}${f1(Math.abs(df))} %`;
-  if (dm > 0 && df < 0) return ['Мышцы растут, жир уходит', per + m + ', ' + f + '. Лучший вариант из возможных.'];
-  if (dm > 0) return ['Мышцы растут', per + m + '. Жир ' + (df ? `${df > 0 ? '+' : '−'}${f1(Math.abs(df))} %` : 'на месте') + ' — при наборе это нормально.'];
+  if (dm > 0 && df < 0) return ['Мышцы растут, жир уходит', per + m + ', ' + f + '.'];
+  if (dm > 0) return ['Мышцы растут', per + m + '. Жир ' + (df ? `${df > 0 ? '+' : '−'}${f1(Math.abs(df))} %` : 'на месте') + ', при наборе это нормально.'];
   if (df < 0) return ['Жир уходит', per + f + ', ' + m + '.'];
   if (dm === 0 && df === 0) return ['Стабильно', per + 'состав тела держится на месте.'];
   return ['Небольшой откат', per + m + ', ' + f + '. Такое бывает — смотри на тренд за несколько замеров, а не на один.'];
@@ -1014,7 +1034,7 @@ SH.ib = s => {
   const mode = s.chart || 'muscle', body = s.body || 'muscle';
   const MET = {muscle:['Мышцы', ' кг'], fatPct:['Жир', ' %'], fatKg:['Жир', ' кг'], weight:['Вес', ' кг'], visceral:['Висцеральный', ''], score:['Оценка InBody', '']};
   const pts = all.filter(r => ibV(r, mode) != null).map(r => ({t:ibT(r), v:ibV(r, mode)}));
-  const card = k => { const [l, u] = MET[k]; return `<button class="ibc ${mode === k ? 'on' : ''}" data-a="ibChart" data-v="${k}"><span>${l}${u.trim() === '%' ? ', %' : u.trim() === 'кг' ? ', кг' : ''}</span><b class="n" ${ibV(cur, k) == null ? '' : `data-cnt="${Math.round(ibV(cur, k) * 10) / 10}"`}>${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}</b><span class="row" style="justify-content:space-between">${ibDelta(cur, base, k) || '<em class="dl"></em>'}${ibSpark(k)}</span></button>`; };
+  const card = k => { const [l, u] = MET[k]; return `<button class="ibc ${mode === k ? 'on' : ''}" data-a="ibChart" data-v="${k}"><span>${l}${u.trim() === '%' ? ', %' : u.trim() === 'кг' ? ', кг' : ''}</span><b class="n" ${ibV(cur, k) == null ? '' : `data-cnt="${Math.round(ibV(cur, k) * 10) / 10}"`}>${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}</b>${ibDelta(cur, base, k) || '<em class="dl"></em>'}</button>`; };
   // полоса состава: мышцы, жир, остальное (вода, кости, органы)
   const W = ibV(cur, 'weight'), M = ibV(cur, 'muscle'), F = cur.fatKg, R = W && M && F ? W - M - F : null;
   const comp = R > 0 ? `<div class="comp"><i style="width:${M / W * 100}%"></i><i style="width:${F / W * 100}%"></i><i style="width:${R / W * 100}%"></i></div>
@@ -1027,7 +1047,8 @@ SH.ib = s => {
     ${comp}
     ${base ? `<div class="ibvs"><span>Сравниваю с ${ibD(base.date)}</span><button data-a="ibVs" data-v="${s.vs === 'first' ? 'prev' : 'first'}">${s.vs === 'first' ? 'с прошлым' : 'с самым первым'}</button></div>` : ''}
   </section>
-  <div class="ibgrid">${['muscle', 'fatPct', 'fatKg', 'weight', 'visceral', 'score'].map(card).join('')}</div>
+  <div class="ibgrid two">${['muscle', 'fatPct'].map(card).join('')}</div>
+  <div class="ibrows">${['weight', 'fatKg', 'visceral', 'score'].map(k => `<button class="${mode === k ? 'on' : ''}" data-a="ibChart" data-v="${k}"><span>${{fatKg:'Жир', weight:'Вес', visceral:'Висцеральный жир', score:'Оценка InBody'}[k]}</span><b class="n">${ibV(cur, k) == null ? '—' : f1(ibV(cur, k))}${MET[k][1] ? `<small class="u">${MET[k][1].trim()}</small>` : ''}</b>${ibDelta(cur, base, k) || '<em class="dl"></em>'}</button>`).join('')}</div>
   <div class="ibchart"><div class="row"><b>${MET[mode][0]}${MET[mode][1] ? ',' + MET[mode][1] : ''}</b><span class="mut grow" style="text-align:right;font-size:13px">все замеры</span></div>${chart(pts, MET[mode][1])}</div>
   ${notes.length ? `<div class="sec"><h2>Что заметно</h2></div><ul class="notes">${notes.map(([c, t]) => `<li class="${c}">${t}</li>`).join('')}</ul>` : ''}
   ${cur.segMuscle ? `<div class="sec"><h2>По частям тела</h2></div>
