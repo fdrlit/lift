@@ -192,7 +192,7 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 .sets .set.done{background:var(--tx);color:var(--bg)}
 .sets .set.done .in,.sets .set.done .ck{background:transparent;color:var(--bg)}
 .sets .set.done .sn,.sets .set.done .prev{color:color-mix(in srgb,var(--bg) 55%,var(--tx))}
-.sets .set.done .ck svg{animation:tick .3s ease-out}
+.sets .set.just .ck svg{animation:tick .38s cubic-bezier(.22,1,.36,1)}
 @keyframes tick{from{transform:scale(.6);opacity:0}}
 .wex .ft{display:flex;gap:20px;padding:8px 4px 0;font-size:15px}
 .wex .ft button{color:var(--acc);font-weight:500;padding:6px 0}
@@ -476,11 +476,41 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 @keyframes ibFade{from{opacity:0}}
 .ibc:active,.ibdates button:active{transform:scale(.97)}
 .ibc,.ibdates button{transition:transform .15s,box-shadow .2s,background .2s,color .2s}
+/* ---------- плавность: коротко, без пружин, только transform и opacity */
+:root{--ease:cubic-bezier(.22,1,.36,1)}
+#main.enter>*{animation:rise .42s var(--ease) both}
+#main.enter>*:nth-child(2){animation-delay:.025s}#main.enter>*:nth-child(3){animation-delay:.05s}#main.enter>*:nth-child(4){animation-delay:.075s}
+#main.enter>*:nth-child(5){animation-delay:.1s}#main.enter>*:nth-child(n+6){animation-delay:.12s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+#tabs .pill{position:absolute;z-index:-1;top:5px;left:8px;width:calc((100% - 16px)/4);height:46px;transform:translateX(calc(var(--i,0)*100%));transition:transform .42s var(--ease);pointer-events:none}
+#tabs .pill:before{content:"";position:absolute;inset:0 8px;border-radius:15px;background:var(--bg2)}
+#tabs button{transition:color .25s}
+#tabs svg{transition:transform .35s var(--ease)}
+#tabs button.on svg{transform:translateY(-1px) scale(1.06)}
+#tabs button:active svg{transform:scale(.88)}
+.go,.ib,.chipb,.filters button,.opts button,.wd b,.sets .ck,.sets .sn,.mcard,.ibcard,.themes .th,.step button,.tpl{transition:transform .22s var(--ease),background .2s,color .2s,box-shadow .2s,opacity .2s}
+.go:active,.ib:active,.wd:active b,.sets .ck:active,.step button:active{transform:scale(.88)}
+.chipb:active,.filters button:active,.opts button:active{transform:scale(.95)}
+.mcard:active,.ibcard:active,.themes .th:active{transform:scale(.98)}
+.li,.hrow,.mrow,.pick{transition:opacity .25s}
+.sets .set.just{position:relative;isolation:isolate;background:none}
+.sets .set.just:before{content:"";position:absolute;inset:0;z-index:-1;border-radius:12px;background:var(--tx);animation:fillrow .4s var(--ease) both}
+@keyframes fillrow{from{clip-path:inset(0 0 0 86% round 12px)}to{clip-path:inset(0 0 0 0 round 12px)}}
+.sets .set.rec:after{content:"";position:absolute;inset:0;border-radius:12px;pointer-events:none;animation:rec 1s .15s ease-out both}
+@keyframes rec{from{box-shadow:0 0 0 0 color-mix(in srgb,var(--acc) 70%,transparent)}to{box-shadow:0 0 0 12px transparent}}
+.sets .set.add{animation:rise .34s var(--ease) both}
+.sw.in .sheet .chart .ln{stroke-dasharray:1;animation:ibDraw .9s .2s var(--ease) both}
+.sw.in .mbar b,.sw.in .comp i{transform-origin:left;animation:ibGrow .7s .2s var(--ease) both}
+.sw.in .mcal b.on{animation:ibPop .4s .25s var(--ease) both}
+.sw.in .sum>*,.sw.in .mhero>*{animation:rise .5s .12s var(--ease) both}
+.sw.in .sum>*:nth-child(2),.sw.in .mhero>*:nth-child(2){animation-delay:.18s}.sw.in .sum>*:nth-child(n+3){animation-delay:.24s}
+#mini.on{animation:rise .4s var(--ease)}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.35s}
 #toast{position:fixed;left:50%;top:calc(var(--st) + 10px);z-index:200;transform:translate(-50%,-180%);transition:transform .45s cubic-bezier(.22,.9,.25,1);background:var(--tx);color:var(--bg);padding:11px 16px;border-radius:14px;font-size:15px;font-weight:500;width:max-content;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.18)}
 #toast:not(.on){visibility:hidden;box-shadow:none;transition:transform .45s,visibility 0s .45s}
 #toast.on{transform:translate(-50%,0)}
 #toast .pr{color:var(--acc);margin:0 6px 0 0;vertical-align:1px}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 @media (min-width:640px){#main,.wobody{max-width:560px;margin:0 auto;left:0;right:0}.sheet{max-width:560px;margin:0 auto}#tabs{padding-left:calc(50% - 280px);padding-right:calc(50% - 280px)}#mini,#rest{max-width:536px;margin:0 auto}}
 </style>
 </head>

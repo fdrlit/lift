@@ -105,7 +105,7 @@ const f1 = n => (Math.round(n * 10) / 10).toLocaleString('ru-RU');
 const fVol = v => v >= 10000 ? f1(v / 1000) + ' т' : Math.round(v).toLocaleString('ru-RU') + ' кг';
 const pad = n => String(n).padStart(2, '0');
 const fClock = ms => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return (h ? h + ':' + pad(m) : m) + ':' + pad(s % 60); };
-const fDur = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч ' + (m % 60) + ' мин'; };
+const fDur = ms => { const m = Math.max(1, Math.round(ms / 60000)); return m < 60 ? m + ' мин' : Math.floor(m / 60) + ' ч' + (m % 60 ? ' ' + (m % 60) + ' мин' : ''); };
 const fDate = (t, o = {day:'numeric', month:'long'}) => new Date(t).toLocaleDateString('ru-RU', o);
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const plural = (n, a, b, c) => { const m = n % 10, h = n % 100; return m === 1 && h !== 11 ? a : m >= 2 && m <= 4 && (h < 10 || h >= 20) ? b : c; };
@@ -168,7 +168,7 @@ function load() {
   if (raw) {
     try { const d = JSON.parse(raw); if (d && Array.isArray(d.workouts)) return hydrate(d); throw 0; }
     catch {
-      ls(KEY + '.broken.' + Date.now(), raw); // не теряем ничего
+      if (ls(KEY + '.broken') !== raw) ls(KEY + (ls(KEY + '.broken') ? '.broken.' + Date.now() : '.broken'), raw); // не теряем ничего и не плодим одинаковые копии
       try { const b = JSON.parse(ls(BAK) || 'null'); if (b && Array.isArray(b.data.workouts)) { loadProblem = 'restored'; return hydrate(b.data); } } catch {}
       loadProblem = 'broken';
     }
@@ -179,7 +179,11 @@ let db = load();
 if (loadProblem === 'restored') ls(KEY, JSON.stringify(db));
 (function dailyBackup() {
   const today = new Date().toDateString(), raw = ls(KEY);
-  try { const b = JSON.parse(ls(BAK) || 'null'); if (b && b.day === today) return; } catch {}
+  try {
+    const old = ls(BAK), b = JSON.parse(old || 'null'); if (b && b.day === today) return;
+    // тренировок стало заметно меньше, чем в прошлой автокопии, — её не затираем, а откладываем
+    if (b && raw && b.data.workouts.length > db.workouts.length + 2) ls(BAK + '.big', old);
+  } catch {}
   if (raw && !loadProblem) ls(BAK, JSON.stringify({day:today, t:Date.now(), data:JSON.parse(raw)}));
 })();
 let saveT, saveFail = false;
@@ -197,8 +201,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 const ui = { tab:'home', sheets:[], q:'', grp:'mine', woOpen:false };
 
 // ---------- доменная логика
-const allEx = () => [...EX, ...db.custom];
-const exById = id => allEx().find(e => e.id === id) || {id, name:'Удалённое упражнение', g:'core', k:'w', cue:''};
+const allEx = () => [...EX, ...db.custom.filter(e => !e.del)];
+const exById = id => EX.find(e => e.id === id) || db.custom.find(e => e.id === id) || {id, name:'Удалённое упражнение', g:'core', k:'w', cue:''};
 const workSets = it => it.sets.filter(s => !s.wu);
 const setVol = (s, k) => k === 't' ? 0 : (s.w || 0) * (s.r || 0);
 const score = (s, k) => k === 'w' ? e1(s.w, s.r) : k === 'bw' ? (s.w || 0) * 1000 + (s.r || 0) : (s.r || 0);
@@ -210,14 +214,14 @@ function fSet(s, k) {
   if (k === 'bw') return (s.w ? '+' + f1(s.w) + ' × ' : '') + (s.r || 0);
   return f1(s.w || 0) + ' × ' + (s.r || 0);
 }
-function lastSession(ex, skipId) {
-  for (const w of db.workouts) { if (w.id === skipId) continue; const it = w.items.find(i => i.ex === ex); if (it) return it; }
+function lastSession(ex, skipId, before = Infinity) {
+  for (const w of db.workouts) { if (w.id === skipId || w.start >= before) continue; const it = w.items.find(i => i.ex === ex); if (it) return it; }
   return null;
 }
 // дни цикла: отмечаются по дате; тренировки в эти дни не портят цели и сравнения
 const isPer = t => (db.period || []).includes(isoDay(t));
-function lastClean(ex, skipId) {
-  for (const w of db.workouts) { if (w.id === skipId || isPer(w.start)) continue; const it = w.items.find(i => i.ex === ex); if (it) return it; }
+function lastClean(ex, skipId, before = Infinity) {
+  for (const w of db.workouts) { if (w.id === skipId || w.start >= before || isPer(w.start)) continue; const it = w.items.find(i => i.ex === ex); if (it) return it; }
   return null;
 }
 function bestScore(ex, skipId) {
@@ -279,8 +283,8 @@ function vHome() {
   const wkW = db.workouts.filter(w => w.start >= wk);
   const trained = new Set(db.workouts.map(w => dayStart(w.start).toDateString()));
   const today = dayStart(now);
-  let streak = 0, ws = wkW.length ? wk : weekStart(wk - day);
-  for (;;) { const we = ws + 7 * day + 3600e3; if (db.workouts.some(w => w.start >= ws && w.start < we)) { streak++; ws = weekStart(ws - day); } else break; }
+  const wkSet = new Set(db.workouts.map(w => weekStart(w.start)));
+  let streak = 0; for (let ws = wkW.length ? wk : weekStart(wk - day); wkSet.has(ws); ws = weekStart(ws - day)) streak++;
   const mStart = new Date(today); mStart.setDate(1);
   const mW = db.workouts.filter(w => w.start >= mStart.getTime());
   const [vv, vu] = volParts(mW.reduce((x, w) => x + woVol(w), 0));
@@ -374,7 +378,7 @@ function vHist() {
   return out;
 }
 
-const mineIds = () => db.settings.mine || MINE;
+const mineIds = () => { const ok = new Set(allEx().map(e => e.id)); return (db.settings.mine || MINE).filter(id => ok.has(id)); };
 const isMine = id => mineIds().includes(id);
 const GORDER = Object.keys(GROUPS);
 function exFiltered(q, g) {
@@ -450,19 +454,20 @@ function vMe() {
 }
 
 // ---------- тренировка
-function newSets(ex) {
-  const last = lastSession(ex);
+const actBefore = () => db.active?.wid ? db.active.start : Infinity;
+function newSets(ex, before = actBefore()) {
+  const last = lastSession(ex, null, before);
   const n = last ? last.sets.length : 3;
   return Array.from({length:Math.max(1, Math.min(n, 10))}, (_, i) => ({w:null, r:null, d:false, wu:!!(last && last.sets[i] && last.sets[i].wu)}));
 }
 function startWo(exIds, name, tpl, back) {
   if (db.active && !confirm(db.active.wid ? 'Сейчас открыто редактирование другой тренировки. Отменить его?' : 'Уже идёт тренировка. Удалить её и начать новую?')) return;
-  db.active = {start:Date.now(), name:name || defName(), tpl:tpl || null, items:exIds.map(ex => ({ex, sets:newSets(ex)})), restEnd:0, restTot:0};
+  db.active = {start:Date.now(), name:name || defName(), tpl:tpl || null, items:exIds.map(ex => ({ex, sets:newSets(ex, back ? back.start : Infinity)})), restEnd:0, restTot:0};
   if (back) Object.assign(db.active, {wid:uid(), back:true, start:back.start, end:back.end, name:name || 'Тренировка'});
   ui.sheets = []; ui.woOpen = true; save(); render(); wake();
 }
 function defName() { const h = new Date().getHours(); return h < 12 ? 'Утренняя тренировка' : h < 17 ? 'Дневная тренировка' : 'Вечерняя тренировка'; }
-function prevSet(ex, si) { const l = lastSession(ex, db.active?.wid); return l ? l.sets[si] || l.sets.at(-1) : null; }
+function prevSet(ex, si) { const l = lastSession(ex, db.active?.wid, actBefore()); return l ? l.sets[si] || l.sets.at(-1) : null; }
 function placeholder(it, si) {
   const p = prevSet(it.ex, si); if (p) return p;
   for (let i = si - 1; i >= 0; i--) { const s = it.sets[i]; if (s.r) return s; }
@@ -506,14 +511,14 @@ function suggest(last, k) {
   const ws = workSets(last); if (!ws.length) return '';
   if (k === 't') return Math.max(...ws.map(x => x.r || 0)) + 5 + ' сек';
   if (k === 'bw') { const r = Math.max(...ws.map(x => x.r || 0)); const w = Math.max(...ws.map(x => x.w || 0)); return (w ? '+' + f1(w) + ' × ' + (r + 1) : (r + 1) + '</span> ' + plural(r + 1, 'повтор', 'повтора', 'повторов') + '<span>'); }
-  const top = Math.max(...ws.map(x => x.w || 0)); if (!top) return '';
+  const top = Math.max(...ws.map(x => x.w || 0)); if (!top) { const r = Math.max(...ws.map(x => x.r || 0)) + 1; return r + '</span> ' + plural(r, 'повтор', 'повтора', 'повторов') + '<span>'; }
   const at = ws.filter(x => x.w === top), lo = Math.min(...at.map(x => x.r)), hi = Math.max(...at.map(x => x.r));
-  if (lo === hi && at.length > 1) return f1(top + (top >= 10 ? 2.5 : 1)) + ' × ' + lo;
+  if (lo === hi && at.length > 1) return f1(top + wStep(top)) + ' × ' + lo;
   return f1(top) + ' × ' + hi + '</span> в каждом подходе<span>';
 }
 function wex(it, ei) {
   const e = exById(it.ex), k = e.k;
-  const last = lastSession(it.ex, db.active.wid), base = lastClean(it.ex, db.active.wid) || last, per = isPer(db.active.start);
+  const last = lastSession(it.ex, db.active.wid, actBefore()), base = lastClean(it.ex, db.active.wid, actBefore()) || last, per = isPer(db.active.start);
   const lb = last && (workSets(last).reduce((x, s) => score(s, k) > score(x, k) ? s : x, workSets(last)[0]) || last.sets[0]);
   let n = 0;
   return `<section class="wex" data-e="${ei}">
@@ -522,10 +527,10 @@ function wex(it, ei) {
     <div class="sets">
       <div class="sh"><span></span><span>Прошлый</span><span>${k === 'bw' ? '+кг' : k === 't' ? '' : 'кг'}</span><span>${k === 't' ? 'сек' : 'повт'}</span><span></span></div>
       ${it.sets.map((s, si) => { const p = prevSet(it.ex, si), ph = placeholder(it, si); if (!s.wu) n++;
-        return `<div class="set ${s.d ? 'done' : ''} ${s.wu ? 'wu' : ''}">
+        return `<div class="set ${s.d ? 'done' : ''} ${s.wu ? 'wu' : ''}${ui.fx === ei + ':' + si ? s.d ? ' just' + (s.pr ? ' rec' : '') : ' add' : ''}">
           <button class="sn n" data-a="setType" data-e="${ei}" data-s="${si}" aria-label="Разминка или рабочий">${s.wu ? 'Р' : n}</button>
           <button class="prev n" data-a="usePrev" data-e="${ei}" data-s="${si}">${p ? fSet(p, k) : '—'}${s.pr ? '<span class="pr">PR</span>' : ''}</button>
-          ${k === 't' ? '<span class="na">—</span>' : `<input class="in n" inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${s.w == null ? '' : String(s.w).replace('.', ',')}" placeholder="${ph && ph.w ? f1(ph.w).replace(/\s/g, '') : k === 'bw' ? '0' : ''}" aria-label="Вес">`}
+          ${k === 't' ? '<span class="na">—</span>' : `<input class="in n" inputmode="decimal" data-f="w" data-e="${ei}" data-s="${si}" value="${s.w == null ? '' : String(s.w).replace('.', ',')}" placeholder="${ph && ph.w != null ? f1(ph.w).replace(/\s/g, '') : k === 'bw' ? '0' : ''}" aria-label="Вес">`}
           <input class="in n" inputmode="numeric" pattern="[0-9]*" data-f="r" data-e="${ei}" data-s="${si}" value="${s.r ?? ''}" placeholder="${ph && ph.r ? ph.r : ''}" aria-label="${k === 't' ? 'Секунды' : 'Повторы'}">
           <button class="ck" data-a="check" data-e="${ei}" data-s="${si}" aria-label="Подход выполнен">${ico('check')}</button>
         </div>`; }).join('')}
@@ -540,15 +545,18 @@ function renderWo() {
   const top = $('#wobody')?.scrollTop || 0;
   el.innerHTML = vWo();
   $('#wobody').scrollTop = top;
+  ui.fx = null;
   el.classList.toggle('on', ui.woOpen);
 }
+// забыла нажать «Завершить»: если после последнего подхода прошло больше 40 минут, конец — последний подход
+const endOf = a => a.last && Date.now() - a.last > 40 * 60000 ? a.last + 60000 : Date.now();
 function finish() {
-  const a = db.active;
-  const items = a.items.map(it => ({ex:it.ex, sets:it.sets.filter(s => s.d || (a.wid && s.r > 0)).map(s => ({w:s.w || 0, r:s.r || 0, wu:!!s.wu, pr:!!s.pr}))})).filter(it => it.sets.length);
+  const a = db.active; if (!a) return;
+  const items = a.items.map(it => ({ex:it.ex, sets:it.sets.filter(s => s.r > 0 && (s.d || (a.wid && !s.off))).map(s => ({w:s.w || 0, r:s.r || 0, wu:!!s.wu, pr:!!s.pr}))})).filter(it => it.sets.length);
   if (!items.length) { if (confirm(a.wid ? 'Не заполнено ни одного подхода. Выйти без сохранения?' : 'Ни один подход не отмечен. Удалить тренировку?')) { db.active = null; ui.woOpen = false; save(); releaseWake(); render(); } return; }
   const left = a.items.reduce((x, it) => x + it.sets.filter(s => !s.d).length, 0);
-  if (left && !a.wid && !confirm(`${left} ${plural(left, 'подход не отмечен', 'подхода не отмечены', 'подходов не отмечены')} и не сохранятся. Завершить?`)) return;
-  const w = {id:a.wid || uid(), name:a.name.trim() || defName(), start:a.start, end:a.wid ? a.end : Date.now(), tpl:a.tpl, items};
+  if (left && !a.wid && !confirm(`${left} ${plural(left, 'подход не отмечен', 'подхода не отмечены', 'подходов не отмечены')} и не ${left % 10 === 1 && left % 100 !== 11 ? 'сохранится' : 'сохранятся'}. Завершить?`)) return;
+  const w = {id:a.wid || uid(), name:a.name.trim() || defName(), start:a.start, end:a.wid ? a.end : endOf(a), tpl:a.tpl, items};
   db.workouts = db.workouts.filter(x => x.id !== w.id); db.workouts.push(w); sortWo();
   recomputePR();
   db.active = null; ui.woOpen = false; save(); releaseWake();
@@ -569,7 +577,7 @@ function recomputePR() { // рекорды пересчитываются хро
 
 // ---------- таймер отдыха и звук
 let ac;
-function unlockAudio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === 'suspended') ac.resume(); } catch {} }
+function unlockAudio() { try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state !== 'running') ac.resume(); } catch {} } // iPhone после сворачивания: 'interrupted'
 function beep() {
   if (!db.settings.sound || !ac) return;
   [0, .2, .4].forEach((d, i) => { const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime + d;
@@ -598,10 +606,24 @@ function tick() {
 }
 setInterval(() => db.active && tick(), 1000);
 
-let wl = null;
-async function wake() { if (db.active && !db.active.wid && db.settings.wake && 'wakeLock' in navigator && !wl && document.visibilityState === 'visible') { try { wl = await navigator.wakeLock.request('screen'); wl.addEventListener('release', () => wl = null); } catch {} } }
+let wl = null, wlBusy = false;
+const wantWake = () => db.active && !db.active.wid && db.settings.wake;
+async function wake() { // одна блокировка за раз: иначе вторая остаётся висеть и экран не гаснет после тренировки
+  if (!wantWake() || !('wakeLock' in navigator) || wl || wlBusy || document.visibilityState !== 'visible') return;
+  wlBusy = true;
+  try { const l = await navigator.wakeLock.request('screen'); if (!wantWake()) l.release(); else { wl = l; l.addEventListener('release', () => { if (wl === l) wl = null; }); } } catch {}
+  wlBusy = false;
+}
 function releaseWake() { wl?.release().catch(() => {}); wl = null; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { wake(); tick(); if (ui.tab === 'me' || topS()?.t === 'ib') ibSync(true); } });
+let hidAt = 0, shownDay = new Date().toDateString();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') { hidAt = Date.now(); return; }
+  // долго не открывали и ничего не начато — перезагрузка: свежая версия и сегодняшняя дата (данные уже сохранены)
+  if (hidAt && Date.now() - hidAt > 3 * 3600e3 && !db.active && !ui.sheets.length) { location.reload(); return; }
+  const day = new Date().toDateString();
+  if (day !== shownDay) { shownDay = day; if (!/^(INPUT)$/.test(document.activeElement?.tagName || '')) render(); }
+  wake(); tick(); if (ui.tab === 'me' || topS()?.t === 'ib') ibSync(true);
+});
 
 // ---------- шторки
 const SH = {};
@@ -614,10 +636,18 @@ const MONTHS_PREP = ['январе','феврале','марте','апреле'
 const mName = k => cap(MONTHS[k % 12]);
 const pct = (a, b) => b ? Math.round((a - b) / b * 100) : null;
 const sgn = v => v > 0 ? '+' + v : v < 0 ? '−' + Math.abs(v) : '0';
+// рост в %: у «своего веса» с добавкой score не пропорционален силе, считаем через условные 60 кг
+function growth(k, a, b, sa, sb) {
+  if (k === 'bw') { const f = x => (a.w || b.w) ? (60 + (x.w || 0)) * (1 + x.r / 30) : x.r; return pct(f(a), f(b)); }
+  return pct(sa, sb);
+}
+const wStep = w => w >= 10 ? 2.5 : 1;
 function monthData(k) {
   const a = mStart(k), b = mStart(k + 1);
   const ws = db.workouts.filter(w => w.start >= a && w.start < b);
-  const prev = db.workouts.filter(w => w.start >= mStart(k - 1) && w.start < a);
+  const prevAll = db.workouts.filter(w => w.start >= mStart(k - 1) && w.start < a);
+  // незаконченный месяц сравниваем с теми же днями прошлого, а не с целым — иначе в начале месяца всегда «минус»
+  const prev = k === mKey(Date.now()) ? prevAll.filter(w => w.start < mStart(k - 1) + (Date.now() - a)) : prevAll;
   const vol = ws.reduce((x, w) => x + woVol(w), 0), pvol = prev.reduce((x, w) => x + woVol(w), 0);
   const time = ws.reduce((x, w) => x + (w.end - w.start), 0);
   // прогресс: лучший подход месяца против лучшего за всё время до него
@@ -631,7 +661,7 @@ function monthData(k) {
       const ses = [...ws].reverse().filter(w => w.items.some(it => it.ex === id));
       if (ses.length > 1) { for (const st of workSets(ses[0].items.find(it => it.ex === id))) { const sc = score(st, o.e.k); if (sc > before) { before = sc; bst = st; } } fromStart = true; }
     }
-    return {...o, id, before, bst, fromStart, p:before ? pct(o.sc, before) : null};
+    return {...o, id, before, bst, fromStart, p:before ? growth(o.e.k, o.st, bst, o.sc, before) : null};
   }).sort((x, y) => (y.p ?? -1e9) - (x.p ?? -1e9));
   const prs = []; ws.forEach(w => w.items.forEach(it => it.sets.forEach(st => st.pr && prs.push({e:exById(it.ex), st, t:w.start}))));
   const groups = {}; let total = 0;
@@ -640,7 +670,7 @@ function monthData(k) {
   const weeks = {}; ws.forEach(w => { const wk = weekStart(w.start); weeks[wk] = (weeks[wk] || 0) + 1; });
   const body = db.body.filter(x => x.t >= a && x.t < b).sort((x, y) => x.t - y.t);
   const perN = ws.filter(w => isPer(w.start)).length;
-  return {k, a, b, ws, prev, vol, pvol, time, prog, prs, perN, groups, total, dow, bestWeek:Math.max(0, ...Object.values(weeks)), body};
+  return {k, a, b, ws, prev, prevAll, vol, pvol, time, prog, prs, perN, groups, total, dow, bestWeek:Math.max(0, ...Object.values(weeks)), body};
 }
 function monthKeys() {
   const now = mKey(Date.now());
@@ -669,8 +699,9 @@ SH.month = s => {
   const bodyD = M.body.length > 1 ? M.body.at(-1).v - M.body[0].v : null;
   // цели — из данных, а не общие слова
   const goals = [];
-  if (M.ws.length) goals.push(`<b class="n">${M.ws.length + 1}</b> ${plural(M.ws.length + 1, 'тренировка', 'тренировки', 'тренировок')} — на одну больше, чем в ${MONTHS_PREP[k % 12]}`);
-  for (const x of M.prog.filter(x => x.e.k === 'w' && x.st.w).slice(0, 2)) goals.push(`${esc(x.e.name)}: <b class="n">${f1(x.st.w + 2.5)} × ${x.st.r}</b> вместо <span class="n">${fSet(x.st, 'w')}</span>`);
+  const tg = cur ? M.prevAll.length : M.ws.length; // текущий месяц обгоняет прошлый, прошедший — цель для следующего
+  if (tg && (!cur || M.ws.length <= tg)) goals.push(`<b class="n">${tg + 1}</b> ${plural(tg + 1, 'тренировка', 'тренировки', 'тренировок')} — на одну больше, чем в ${MONTHS_PREP[(cur ? k + 11 : k) % 12]}`);
+  for (const x of M.prog.filter(x => x.e.k === 'w' && x.st.w).slice(0, 2)) goals.push(`${esc(x.e.name)}: <b class="n">${f1(x.st.w + wStep(x.st.w))} × ${x.st.r}</b> вместо <span class="n">${fSet(x.st, 'w')}</span>`);
   for (const x of withBase.filter(x => x.p <= 0 && x.clean).slice(0, 1)) goals.push(`${esc(x.e.name)}: вес стоит — добавь подход или +1 повтор`);
   const hrs = M.time / 3600e3;
   return `<div class="mhead"><button class="ib" data-a="mNav" data-v="-1" ${idx > 0 ? '' : 'style="visibility:hidden"'} aria-label="Предыдущий месяц">${ico('left')}</button>
@@ -678,11 +709,11 @@ SH.month = s => {
     <button class="ib" data-a="mNav" data-v="1" ${idx < keys.length - 1 ? '' : 'style="visibility:hidden"'} aria-label="Следующий месяц">${ico('right')}</button></div>
   <div class="mhero"><h2>${head}</h2><p>${sub}</p></div>
   <div class="figs" style="margin-top:22px">
-    <div><b class="n">${M.ws.length}</b><span>тренировок${M.prev.length ? ` <em class="${cp >= 0 ? 'up' : 'dn'}">${sgn(cp)}</em>` : ''}</span></div>
+    <div><b class="n">${M.ws.length}</b><span>${plural(M.ws.length, 'тренировка', 'тренировки', 'тренировок')}${M.prev.length ? ` <em class="${cp >= 0 ? 'up' : 'dn'}">${sgn(cp)}</em>` : ''}</span></div>
     <div><b class="n">${numU(v, u)}</b><span>тоннаж${vp !== null ? ` <em class="${vp >= 0 ? 'up' : 'dn'}">${sgn(vp)}%</em>` : ''}</span></div>
     <div><b class="n">${numU(hrs < 10 ? f1(hrs) : Math.round(hrs), 'ч')}</b><span>в зале</span></div>
   </div>
-  ${M.prev.length ? `<p class="note" style="margin-top:10px">В сравнении с месяцем «${MONTHS_ACC[(k + 11) % 12]}»</p>` : ''}
+  ${M.prev.length ? `<p class="note" style="margin-top:10px">${cur ? 'В сравнении с теми же днями месяца' : 'В сравнении с месяцем'} «${MONTHS_ACC[(k + 11) % 12]}»</p>` : ''}
   ${M.prog.length ? `<div class="sec"><h2>Прогресс в упражнениях</h2></div><div class="list">${M.prog.slice(0, 10).map(x => `<button class="mrow" data-a="exInfo" data-id="${x.id}">
       <div class="row"><span class="grow t ell">${esc(x.e.name)}</span>${x.p === null ? '<span class="tagn">новое</span>' : `<b class="n pc ${x.p > 0 ? 'acc' : 'mut'}">${sgn(x.p)}%</b>`}</div>
       <div class="s n">${x.bst ? fSet(x.bst, x.e.k) + '  →  ' : ''}${fSet(x.st, x.e.k)}</div>
@@ -739,7 +770,7 @@ SH.ex = s => {
 SH.tplStart = s => {
   const t = db.templates.find(x => x.id === s.id); if (!t) return '';
   const last = db.workouts.find(w => w.tpl === t.id);
-  return `<div class="shd"><div><h3>${esc(t.name)}</h3><p>Что делаешь сегодня?${last ? ' Отмечено то, что было в прошлый раз.' : ''}</p></div><button class="btn sm sec2" data-a="tsAll">${s.sel.length === t.ex.length ? 'Снять все' : 'Все'}</button></div>
+  return `<div class="shd"><div><h3>${esc(t.name)}</h3><p>${s.back ? 'Что было на тренировке?' : 'Что делаешь сегодня?'}${last ? ' Отмечено то, что было в прошлый раз.' : ''}</p></div><button class="btn sm sec2" data-a="tsAll">${s.sel.length === t.ex.length ? 'Снять все' : 'Все'}</button></div>
   ${t.ex.map(id => { const e = exById(id), l = lastSession(id); const b = l && workSets(l).reduce((x, st) => score(st, e.k) > score(x, e.k) ? st : x, workSets(l)[0]);
     return `<button class="pick ${s.sel.includes(id) ? 'on' : ''}" data-a="tsT" data-id="${id}"><div class="grow"><div style="font-size:16.5px;font-weight:500">${esc(e.name)}</div><div class="mut" style="font-size:13.5px">${b ? 'В прошлый раз <span class="n" style="font-size:15px">' + fSet(b, e.k) + '</span>' : GROUPS[e.g]}</div></div><span class="cb">${ico('check')}</span></button>`; }).join('')}
   <div class="stick"><button class="btn" data-a="tsGo" ${s.sel.length ? '' : 'disabled'}>${s.sel.length ? `Начать · ${s.sel.length} ${plural(s.sel.length, 'упражнение', 'упражнения', 'упражнений')}` : 'Отметь упражнения'}</button></div>`;
@@ -858,10 +889,10 @@ async function ibSync(force) {
   ibBusy = true;
   try {
     const r = await fetch(IB_API + '?k=' + k, {cache:'no-store'}); if (!r.ok) throw 0;
-    const d = await r.json();
+    const d = await r.json(); if (!Array.isArray(d.reports) || (!d.linked && !d.reports.length && ibList().length)) throw 0; // сбой сервера не стирает замеры на телефоне
     const changed = JSON.stringify(d.reports) !== JSON.stringify(db.inbody) || !!d.linked !== !!db.settings.ibLinked;
     ibSyncAt = Date.now(); db.inbody = d.reports; db.settings.ibLinked = !!d.linked;
-    if (changed) { save(); if (ui.tab === 'me') { const st = $('#main').scrollTop; $('#main').innerHTML = vMe(); $('#main').scrollTop = st; } if (topS()?.t === 'ib') refreshTop(); }
+    if (changed) { save(); if (ui.tab === 'me' && document.activeElement?.id !== 'pname') refreshMain(); if (topS()?.t === 'ib') refreshTop(); }
   } catch {} finally { ibBusy = false; }
 }
 // какие изменения — хорошие: мышцы вверх, жир вниз и т.д.; вес — нейтрально
@@ -1015,35 +1046,58 @@ SH.orm = s => {
 
 function renderSheets() {
   const keep = [...document.querySelectorAll('#sheets .sheet')].map(el => el.scrollTop);
-  $('#sheets').innerHTML = ui.sheets.map((s, i) => `<div class="sw ${s._new ? 'in' : ''}" style="z-index:${100 + i}"><div class="scrim" data-a="close"></div><div class="sheet ${s.full ? 'full' : ''}" role="dialog" aria-modal="true"><div class="grab">${s.full ? `<button class="shx" data-a="close" aria-label="Закрыть">${ico('x')}</button>` : ''}</div>${SH[s.t](s)}</div></div>`).join('');
+  $('#sheets').innerHTML = ui.sheets.map((s, i) => `<div class="sw ${s._new ? 'in' : ''} ${s._out ? 'out' : ''}" style="z-index:${100 + i}"><div class="scrim" data-a="close"></div><div class="sheet ${s.full ? 'full' : ''}" role="dialog" aria-modal="true"><div class="grab">${s.full ? `<button class="shx" data-a="close" aria-label="Закрыть">${ico('x')}</button>` : ''}</div>${SH[s.t](s)}</div></div>`).join('');
   document.querySelectorAll('#sheets .sheet').forEach((el, i) => { if (keep[i] && !ui.sheets[i]._new) el.scrollTop = keep[i]; });
   ui.sheets.forEach(s => delete s._new);
+  showOn();
 }
+// выбранный фильтр или дата не уезжает за край после перерисовки
+function showOn() {
+  document.querySelectorAll('.filters .on,.ibdates .on').forEach(el => {
+    const p = el.parentNode; if (p.scrollWidth <= p.clientWidth) return;
+    const a = el.getBoundingClientRect(), b = p.getBoundingClientRect(); p.scrollLeft += a.left - b.left - (b.width - a.width) / 2;
+  });
+}
+// мягкое появление содержимого вкладки — только при переходе, не при каждой перерисовке
+function enter() { const m = $('#main'); m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter'); clearTimeout(enter.t); enter.t = setTimeout(() => m.classList.remove('enter'), 700); }
+function refreshMain() { const m = $('#main'), st = m.scrollTop; m.innerHTML = {home:vHome, hist:vHist, ex:vEx, me:vMe}[ui.tab](); m.scrollTop = st; showOn(); }
 function openSheet(s) { s._new = true; ui.sheets.push(s); renderSheets(); }
-const topS = () => ui.sheets.at(-1);
+const topS = () => ui.sheets.filter(s => !s._out).at(-1);
+function dropSheets(gone) {
+  let tpl = false;
+  for (const s of gone) if (s.t === 'tpl') { // безымянный шаблон получает имя, созданный и оставленный пустым — убирается
+    tpl = true; const t = db.templates.find(x => x.id === s.id); if (!t || t.name.trim()) continue;
+    if (s.isNew && !t.ex.length) db.templates = db.templates.filter(x => x !== t); else t.name = 'Шаблон ' + db.templates.length;
+    save();
+  }
+  ui.sheets = ui.sheets.filter(s => !gone.includes(s)); renderSheets(); if (tpl) refreshMain();
+}
 function closeSheet(n = 1) {
-  const all = document.querySelectorAll('#sheets .sw');
-  for (let i = 0; i < n && all[all.length - 1 - i]; i++) all[all.length - 1 - i].classList.add('out');
-  return new Promise(r => setTimeout(() => { ui.sheets.splice(-n); renderSheets(); r(); }, 210));
+  const gone = ui.sheets.filter(s => !s._out).slice(-n), all = document.querySelectorAll('#sheets .sw');
+  gone.forEach(s => { s._out = true; all[ui.sheets.indexOf(s)]?.classList.add('out'); });
+  return new Promise(r => setTimeout(() => { dropSheets(gone); r(); }, 210));
 }
 const refreshTop = () => renderSheets();
 
 // свайп шторки вниз
 let drag = null;
 document.addEventListener('touchstart', e => {
-  const sh = e.target.closest('.sheet'); if (!sh || sh.scrollTop > 0 || e.target.closest('input,.filters,.grip')) return;
-  drag = {sh, y:e.touches[0].clientY, dy:0};
+  const sh = e.target.closest('.sheet'); if (!sh || sh.scrollTop > 0 || e.target.closest('input,.filters,.grip,.ibdates')) return;
+  drag = {sh, y:e.touches[0].clientY, dy:0, on:false};
 }, {passive:true});
 document.addEventListener('touchmove', e => {
   if (!drag) return; drag.dy = e.touches[0].clientY - drag.y;
-  if (drag.dy > 0 && drag.sh.scrollTop <= 0) { drag.sh.style.transition = 'none'; drag.sh.style.transform = `translateY(${drag.dy}px)`; }
+  if (drag.dy > 0 && drag.sh.scrollTop <= 0) { drag.on = true; drag.sh.style.transition = 'none'; drag.sh.style.transform = `translateY(${drag.dy}px)`; }
+  else if (drag.on) { drag.on = false; drag.sh.style.transform = ''; }
 }, {passive:true});
-document.addEventListener('touchend', () => {
-  if (!drag) return; const {sh, dy} = drag; drag = null;
+const dragEnd = ok => {
+  if (!drag) return; const {sh, dy, on} = drag; drag = null; if (!on) return;
   sh.style.transition = 'transform .25s';
-  if (dy > 110) { sh.style.transform = 'translateY(100%)'; setTimeout(() => { ui.sheets.pop(); renderSheets(); }, 200); }
+  const s = ui.sheets[[...document.querySelectorAll('#sheets .sheet')].indexOf(sh)];
+  if (ok && dy > 110 && s && !s._out) { s._out = true; sh.style.transform = 'translateY(100%)'; setTimeout(() => dropSheets([s]), 200); }
   else sh.style.transform = '';
-});
+};
+document.addEventListener('touchend', () => dragEnd(true)); document.addEventListener('touchcancel', () => dragEnd(false));
 
 // лёгкий отклик: Android — vibrate, iPhone (iOS 18+) — переключатель-switch даёт системный тактильный щелчок
 const hapticEl = (() => { const l = document.createElement('label'); l.setAttribute('aria-hidden', 'true'); l.style.cssText = 'position:fixed;left:-99px;top:0;opacity:0;pointer-events:none'; l.innerHTML = '<input type="checkbox" switch tabindex="-1">'; document.body.appendChild(l); return l; })();
@@ -1054,7 +1108,10 @@ function toast(html) { const t = $('#toast'); t.innerHTML = html; t.className = 
 // ---------- главный рендер
 function renderTabs() {
   const t = [['home', 'home', 'Сегодня'], ['hist', 'cal', 'История'], ['ex', 'dumb', 'Упражнения'], ['me', 'user', 'Профиль']];
-  $('#tabs').innerHTML = t.map(x => `<button class="${ui.tab === x[0] ? 'on' : ''}" data-a="tab" data-v="${x[0]}" aria-current="${ui.tab === x[0] ? 'page' : 'false'}">${ico(x[1])}${x[2]}</button>`).join('');
+  const nav = $('#tabs'); // кнопки создаются один раз: иначе подложка и цвет не успевают плавно перейти
+  if (!nav.firstChild) nav.innerHTML = '<i class="pill"></i>' + t.map(x => `<button data-a="tab" data-v="${x[0]}">${ico(x[1])}${x[2]}</button>`).join('');
+  nav.style.setProperty('--i', t.findIndex(x => x[0] === ui.tab));
+  nav.querySelectorAll('button').forEach(b => { const on = b.dataset.v === ui.tab; b.classList.toggle('on', on); b.setAttribute('aria-current', on ? 'page' : 'false'); });
   const m = $('#mini'), a = db.active;
   m.classList.toggle('on', !!a && !ui.woOpen);
   m.innerHTML = a && !ui.woOpen ? `<span class="dot"></span><button class="grow ell" data-a="openWo" style="text-align:left"><b>${esc(a.name)}</b></button>${a.wid ? '' : `<span class="n" data-clock>${fClock(Date.now() - a.start)}</span>`}<button class="btn sm" data-a="openWo">Открыть</button>` : '';
@@ -1069,14 +1126,15 @@ function render() {
   applyTheme();
   $('#main').innerHTML = {home:vHome, hist:vHist, ex:vEx, me:vMe}[ui.tab]();
   renderTabs(); renderWo(); renderSheets(); tick();
+  showOn();
   $('#main').style.paddingBottom = `calc(var(--sb) + ${db.active && !ui.woOpen ? 170 : 110}px)`;
 }
 
 // ---------- действия
 const A = {};
 A.month = el => { const k = el.dataset.k ? +el.dataset.k : undefined; openSheet({t:'month', k, full:true}); if (k !== undefined && k < mKey(Date.now())) { db.settings.seenReport = k; save(); setTimeout(() => { const st = $('#main').scrollTop; $('#main').innerHTML = {home:vHome, hist:vHist, ex:vEx, me:vMe}[ui.tab](); $('#main').scrollTop = st; }, 300); } };
-A.mNav = el => { const s = topS(), keys = monthKeys(), i = keys.indexOf(s.k ?? keys.at(-1)) + +el.dataset.v; if (keys[i] === undefined) return; s.k = keys[i]; renderSheets(); document.querySelector('#sheets .sw:last-child .sheet').scrollTop = 0; };
-A.tab = el => { if (el.dataset.v === 'me') ibSync(); if (ui.tab === el.dataset.v) { $('#main').scrollTo({top:0, behavior:'smooth'}); return; } ui.tab = el.dataset.v; $('#main').scrollTop = 0; render(); };
+A.mNav = el => { const s = topS(), keys = monthKeys(), i = keys.indexOf(s.k ?? keys.at(-1)) + +el.dataset.v; if (keys[i] === undefined) return; s.k = keys[i]; if (s.k === mKey(Date.now()) - 1 && db.settings.seenReport !== s.k) { db.settings.seenReport = s.k; save(); } renderSheets(); document.querySelector('#sheets .sw:last-child .sheet').scrollTop = 0; };
+A.tab = el => { if (el.dataset.v === 'me') ibSync(); if (ui.tab === el.dataset.v) { $('#main').scrollTo({top:0, behavior:'smooth'}); return; } ui.tab = el.dataset.v; $('#main').scrollTop = 0; render(); enter(); };
 A.close = () => closeSheet();
 A.hideProblem = () => { loadProblem = ''; render(); };
 A.hideHint = () => { db.settings.hint = false; save(); render(); };
@@ -1087,8 +1145,9 @@ A.day = el => {
   const t = +el.dataset.t, today = dayStart(Date.now()).getTime();
   if (t > today) return toast('Этот день ещё впереди');
   const ws = db.workouts.filter(w => dayStart(w.start).getTime() === t);
-  openSheet({t:'day', d:t, time:'18:00', dur:60, full:ws.length > 0});
+  openSheet({t:'day', d:t, time:dayTime(t), dur:60, full:ws.length > 0});
 };
+const dayTime = t => { const n = new Date(Date.now() - 3600e3); return t === dayStart(Date.now()).getTime() && n.getHours() < 18 ? pad(dayStart(n).getTime() === t ? n.getHours() : 0) + ':' + pad(dayStart(n).getTime() === t ? n.getMinutes() : 0) : '18:00'; };
 A.perToggle = el => {
   const key = isoDay(+el.dataset.t), p = db.period || (db.period = []), i = p.indexOf(key);
   i < 0 ? p.push(key) : p.splice(i, 1); save(); haptic();
@@ -1097,7 +1156,7 @@ A.perToggle = el => {
 };
 A.perFill = el => { const t = +el.dataset.t, p = db.period || (db.period = []); for (let i = 1; i <= 4; i++) { const k = isoDay(t + i * 864e5 + 3600e3); if (!p.includes(k)) p.push(k); } save(); refreshTop(); const st = $('#main').scrollTop; $('#main').innerHTML = {home:vHome, hist:vHist, ex:vEx, me:vMe}[ui.tab](); $('#main').scrollTop = st; toast('Отмечено 5 дней'); };
 A.dayDur = el => { const s = topS(); s.time = $('#daytime').value || s.time; s.dur = +el.dataset.v; refreshTop(); };
-const backRange = s => { const [h, m] = (($('#daytime') && $('#daytime').value) || s.time).split(':').map(Number); const st = new Date(s.d); st.setHours(h || 0, m || 0, 0, 0); return {start:st.getTime(), end:st.getTime() + s.dur * 60000}; };
+const backRange = s => { const [h, m] = (($('#daytime') && $('#daytime').value) || s.time).split(':').map(Number); const st = new Date(s.d); st.setHours(h || 0, m || 0, 0, 0); const t = Math.max(s.d, Math.min(st.getTime(), Date.now() - s.dur * 60000)); return {start:t, end:t + s.dur * 60000}; };
 A.backTpl = el => {
   const s = topS(), t = db.templates.find(x => x.id === el.dataset.id), back = backRange(s);
   if (!t || !t.ex.length) return;
@@ -1106,7 +1165,7 @@ A.backTpl = el => {
   openSheet({t:'tplStart', id:t.id, sel:last ? t.ex.filter(id => last.items.some(i => i.ex === id)) : [], full:true, back});
 };
 A.backEmpty = () => startWo([], '', null, backRange(topS()));
-A.backPick = () => { const v = $('#backdate').value; if (!v) return toast('Выбери дату'); const [y, m, d] = v.split('-').map(Number); const t = new Date(y, m - 1, d).getTime(); if (t > Date.now()) return toast('Этот день ещё впереди'); closeSheet().then(() => openSheet({t:'day', d:t, time:'18:00', dur:60})); };
+A.backPick = () => { const v = $('#backdate').value; if (!v) return toast('Выбери дату'); const [y, m, d] = v.split('-').map(Number); const t = new Date(y, m - 1, d).getTime(); if (t > Date.now()) return toast('Этот день ещё впереди'); closeSheet().then(() => openSheet({t:'day', d:t, time:dayTime(t), dur:60})); };
 A.startTpl = el => {
   const t = db.templates.find(x => x.id === el.dataset.id); if (!t || !t.ex.length) return;
   if (t.ex.length <= 5) return startWo(t.ex, t.name, t.id);
@@ -1136,28 +1195,28 @@ A.pickDone = () => {
   closeSheet().then(() => { renderWo(); const b = $('#wobody'); b.scrollTo({top:b.scrollHeight, behavior:'smooth'}); });
 };
 A.setType = el => { const s = db.active.items[el.dataset.e].sets[el.dataset.s]; s.wu = !s.wu; if (s.wu) s.pr = false; save(); renderWo(); };
-A.usePrev = el => { const it = db.active.items[el.dataset.e], s = it.sets[el.dataset.s], p = prevSet(it.ex, +el.dataset.s); if (!p) return; s.w = p.w || null; s.r = p.r; save(); renderWo(); };
-A.addSet = el => { const it = db.active.items[el.dataset.e], l = it.sets.at(-1); it.sets.push({w:l?.w ?? null, r:l?.r ?? null, d:false}); save(); renderWo(); };
+A.usePrev = el => { const it = db.active.items[el.dataset.e], s = it.sets[el.dataset.s], p = prevSet(it.ex, +el.dataset.s); if (!p) return; s.w = p.w ?? null; s.r = p.r; delete s.off; save(); renderWo(); };
+A.addSet = el => { const it = db.active.items[el.dataset.e], l = it.sets.at(-1); it.sets.push({w:l?.w ?? null, r:l?.r ?? null, d:false}); ui.fx = el.dataset.e + ':' + (it.sets.length - 1); save(); renderWo(); };
 A.delSet = el => { const it = db.active.items[el.dataset.e]; if (it.sets.length > 1) { it.sets.pop(); save(); renderWo(); woStatUpdate(); } };
 A.check = el => {
   unlockAudio();
   const ei = +el.dataset.e, si = +el.dataset.s, it = db.active.items[ei], s = it.sets[si], e = exById(it.ex);
-  if (s.d) { s.d = false; s.pr = false; save(); renderWo(); return; }
+  if (s.d) { s.d = false; s.pr = false; if (db.active.wid) s.off = true; db.active.restEnd = 0; save(); renderWo(); tick(); return; } // off: снятая при правке галочка убирает подход
   const ph = placeholder(it, si);
   if (s.w == null && e.k !== 't') s.w = ph?.w ?? (e.k === 'bw' ? 0 : null);
   if (s.r == null) s.r = ph?.r ?? null;
   if (!s.r) { toast(e.k === 't' ? 'Впиши время в секундах' : 'Впиши количество повторов'); return; }
-  if (e.k === 'w' && !s.w) { toast('Впиши вес'); return; }
-  s.d = true; haptic();
+  if (e.k === 'w' && s.w == null) { toast('Впиши вес. Без веса — поставь 0'); return; }
+  s.d = true; delete s.off; if (!db.active.wid) db.active.last = Date.now(); haptic();
   if (!s.wu && !db.active.wid) {
     const prev = bestScore(it.ex, db.active.wid), cur = Math.max(...it.sets.filter((x, i) => x.d && !x.wu && i !== si).map(x => score(x, e.k)), 0);
     if (prev > 0 && score(s, e.k) > Math.max(prev, cur)) { it.sets.forEach(x => x.pr = false); s.pr = true; toast(`<span class="pr">PR</span>${esc(e.name)} — <span class="n">${fSet(s, e.k)}</span>`); }
   }
-  save(); renderWo(); woStatUpdate();
+  ui.fx = ei + ':' + si; save(); renderWo(); woStatUpdate();
   if (!db.active.wid && db.settings.rest) startRest(s.wu ? Math.min(60, db.settings.rest) : db.settings.rest);
 };
 A.restStart = () => { unlockAudio(); startRest(db.settings.rest || 90); };
-A.restAdd = el => { const a = db.active; a.restEnd = Math.max(Date.now() + 1000, a.restEnd + el.dataset.v * 1000); a.restTot = Math.max(a.restTot, (a.restEnd - Date.now()) / 1000); save(); tick(); };
+A.restAdd = el => { const a = db.active; if (!a.restEnd) return; a.restEnd = Math.max(Date.now() + 1000, a.restEnd + el.dataset.v * 1000); a.restTot = Math.max(a.restTot, (a.restEnd - Date.now()) / 1000); save(); tick(); };
 A.restSkip = () => { db.active.restEnd = 0; save(); tick(); };
 A.exMenu = el => { ui.menuE = +el.dataset.e; openSheet({t:'menu', items:[['menuInfo', 'info', 'Техника и прогресс'], ['menuUp', 'up', 'Переместить выше'], ['menuDown', 'down', 'Переместить ниже'], ['menuDel', 'trash', 'Убрать из тренировки', 1]]}); };
 A.menuInfo = () => { const id = db.active.items[ui.menuE].ex; closeSheet().then(() => openSheet({t:'ex', id, full:true})); };
@@ -1172,12 +1231,12 @@ A.editWo = el => {
   db.active = {wid:w.id, start:w.start, end:w.end, name:w.name, tpl:w.tpl, items:w.items.map(it => ({ex:it.ex, sets:it.sets.map(s => ({...s, d:true}))})), restEnd:0, restTot:0};
   ui.sheets = []; ui.woOpen = true; save(); render();
 };
-A.delWo = el => { if (!confirm('Удалить тренировку? Это нельзя отменить.')) return; db.workouts = db.workouts.filter(w => w.id !== el.dataset.id); recomputePR(); save(); closeSheet().then(render); toast('Тренировка удалена'); };
+A.delWo = el => { if (db.active?.wid === el.dataset.id) { toast('Сначала закончи её редактирование'); return; } if (!confirm('Удалить тренировку? Это нельзя отменить.')) return; db.workouts = db.workouts.filter(w => w.id !== el.dataset.id); recomputePR(); save(); closeSheet().then(render); toast('Тренировка удалена'); };
 A.saveTpl = el => { const w = db.workouts.find(x => x.id === el.dataset.id); openSheet({t:'text', title:'Название шаблона', value:w.name, ok:v => { const t = {id:uid(), name:v || w.name, ex:w.items.map(i => i.ex)}; db.templates.push(t); w.tpl = t.id; save(); render(); toast('Шаблон сохранён'); }}); };
 A.textOk = () => { const s = topS(), v = $('#tx').value.trim(); closeSheet().then(() => s.ok(v)); };
 A.newTpl = () => { const t = {id:uid(), name:'', ex:[]}; db.templates.push(t); save(); render(); openSheet({t:'tpl', id:t.id, full:true, isNew:true}); };
 A.tplEdit = el => openSheet({t:'tpl', id:el.dataset.id, full:true});
-const curTpl = () => db.templates.find(x => x.id === topS().id);
+const curTpl = () => db.templates.find(x => x.id === topS()?.id);
 A.tplAdd = () => openSheet({t:'pick', mode:'tpl', tpl:topS().id, sel:[], full:true});
 A.tplRm = el => { curTpl().ex.splice(+el.dataset.i, 1); save(); refreshTop(); render(); };
 A.tplMv = el => { const ex = curTpl().ex, i = +el.dataset.i; if (i > 0) { [ex[i - 1], ex[i]] = [ex[i], ex[i - 1]]; save(); refreshTop(); } };
@@ -1187,16 +1246,16 @@ A.nxG = el => { const s = topS(); s.name = $('#nxname').value; s.g = el.dataset.
 A.nxK = el => { const s = topS(); s.name = $('#nxname').value; s.k = el.dataset.v; refreshTop(); };
 A.nxSave = () => {
   const s = topS(), name = $('#nxname').value.trim(); if (!name) { toast('Впиши название'); return; }
-  const e = {id:'c_' + uid(), name, g:s.g, k:s.k, cue:''}; db.custom.push(e); save();
+  const e = {id:'c_' + uid(), name, g:s.g, k:s.k, cue:''}; db.custom.push(e); db.settings.mine = [...mineIds(), e.id]; save(); // сразу в «Мои», иначе в списке по умолчанию его не видно
   closeSheet().then(() => { const p = topS(); if (p && p.t === 'pick') { p.sel.push(e.id); refreshTop(); } render(); });
   toast('Упражнение создано');
 };
 A.toggleMine = el => { const id = el.dataset.id, m = [...mineIds()], i = m.indexOf(id); i < 0 ? m.push(id) : m.splice(i, 1); db.settings.mine = m; save(); refreshTop(); const st = $('#main').scrollTop; $('#main').innerHTML = {home:vHome, hist:vHist, ex:vEx, me:vMe}[ui.tab](); $('#main').scrollTop = st; toast(i < 0 ? 'Добавлено в мои упражнения' : 'Убрано из моих'); };
-A.delEx = el => { if (!confirm('Удалить упражнение? Записи в прошлых тренировках останутся.')) return; db.custom = db.custom.filter(e => e.id !== el.dataset.id); save(); closeSheet().then(render); };
+A.delEx = el => { if (!confirm('Удалить упражнение? Записи в прошлых тренировках останутся.')) return; const id = el.dataset.id, e = db.custom.find(x => x.id === id); if (e) e.del = true; db.settings.mine = mineIds(); db.templates.forEach(t => t.ex = t.ex.filter(x => x !== id)); save(); closeSheet().then(render); };
 A.goal = el => { db.settings.goal = Math.min(7, Math.max(1, db.settings.goal + +el.dataset.v)); save(); render(); };
 A.restDef = el => { db.settings.rest = +el.dataset.v; save(); render(); };
-A.tgl = el => { const k = el.dataset.v; db.settings[k] = !db.settings[k]; save(); render(); if (k === 'wake') db.settings.wake ? wake() : releaseWake(); };
-A.theme = el => { db.settings.theme = el.dataset.v; save(); render(); };
+A.tgl = el => { const k = el.dataset.v; db.settings[k] = !db.settings[k]; save(); haptic(); el.querySelector('.tg').classList.toggle('on', db.settings[k]); if (k === 'wake') db.settings.wake ? wake() : releaseWake(); };
+A.theme = el => { db.settings.theme = el.dataset.v; save(); haptic(); document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches ? document.startViewTransition(render) : render(); };
 A.ibOpen = () => { openSheet({t:'ib', full:true, vs:'prev'}); ibCount(); ibSync(true); };
 A.ibConnect = el => {
   if (!db.settings.ibKey) { const a = new Uint8Array(18); crypto.getRandomValues(a); db.settings.ibKey = [...a].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'[b % 57]).join('') + 'Lf'; save(); }
@@ -1210,7 +1269,7 @@ A.ibBodyK = el => { topS().body = el.dataset.v; refreshTop(); };
 A.ibAll = () => { const t = topS(); t.all = !t.all; refreshTop(); };
 A.ibDel = async el => {
   const d = el.dataset.v; if (!confirm(`Удалить замер от ${ibD(d)}? Его можно будет снова прислать боту.`)) return;
-  try { const r = await fetch(IB_API + '?k=' + db.settings.ibKey + '&date=' + d, {method:'DELETE'}); const j = await r.json(); db.inbody = j.reports; save(); refreshTop(); toast('Замер удалён'); }
+  try { const r = await fetch(IB_API + '?k=' + db.settings.ibKey + '&date=' + d, {method:'DELETE'}); const j = await r.json(); if (!r.ok || !Array.isArray(j.reports)) throw 0; db.inbody = j.reports; save(); refreshTop(); toast('Замер удалён'); }
   catch { toast('Нет связи — попробуй, когда будет интернет'); }
 };
 A.addBw = () => openSheet({t:'text', title:'Вес тела, кг', numeric:true, value:db.body.length ? String([...db.body].sort((a, b) => b.t - a.t)[0].v).replace('.', ',') : '', ok:v => { const n = num(v); if (!n || n < 20 || n > 400) { toast('Проверь число: от 20 до 400 кг'); return; } const today = dayStart(Date.now()).getTime(); db.body = db.body.filter(b => dayStart(b.t).getTime() !== today); db.body.push({t:Date.now(), v:n}); save(); render(); }});
@@ -1219,7 +1278,7 @@ A.plBar = el => { const s = topS(); s.bar = +el.dataset.v; s.v = $('#plv').value
 A.orm = () => openSheet({t:'orm'});
 A.export = async () => {
   const blob = new Blob([JSON.stringify(db)], {type:'application/json'});
-  const name = `lift-${new Date().toISOString().slice(0, 10)}.json`;
+  const name = `lift-${isoDay(Date.now())}.json`;
   const file = new File([blob], name, {type:'application/json'});
   const done = () => { db.settings.backup = Date.now(); save(); render(); toast('Копия сохранена'); };
   if (navigator.canShare?.({files:[file]})) { try { await navigator.share({files:[file], title:'Lift — копия данных'}); done(); return; } catch (e) { if (e.name === 'AbortError') return; } }
@@ -1235,32 +1294,36 @@ $('#file').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
   try {
     const d = JSON.parse(await f.text());
-    if (!Array.isArray(d.workouts) || !Array.isArray(d.templates)) throw 0;
+    const okW = w => w && w.id && w.start > 0 && w.end > 0 && Array.isArray(w.items) && w.items.every(i => i && i.ex && Array.isArray(i.sets));
+    if (!Array.isArray(d.workouts) || !d.workouts.every(okW) || !Array.isArray(d.templates) || !d.templates.every(t => t && Array.isArray(t.ex))) throw 0;
     if (!confirm(`В копии ${d.workouts.length} ${plural(d.workouts.length, 'тренировка', 'тренировки', 'тренировок')}. Заменить ими текущие данные?`)) return;
-    const fr = fresh(); db = {...fr, ...d, settings:{...fr.settings, ...d.settings}}; recomputePR(); save(); render(); toast('Данные восстановлены');
+    ls(KEY + '.before-restore', JSON.stringify(db)); db = hydrate(d); sortWo(); recomputePR(); save(); ui.sheets = []; render(); toast('Данные восстановлены');
   } catch { toast('Этот файл не похож на копию Lift'); }
 });
 A.wipe = () => { if (!confirm('Удалить все тренировки, шаблоны и настройки?')) return; if (!confirm('Восстановить можно будет только из сохранённой копии. Удалить?')) return; db = fresh(); save(); ui.tab = 'home'; render(); };
 
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-a]'); if (!el || el.disabled || Date.now() - sortEndAt < 400) return;
+  if (el.closest('.sw.out') || (!db.active && el.closest('#wo,#rest'))) return; // шторка уже закрывается / тренировка уже завершена
   if (el.tagName === 'A') { A[el.dataset.a]?.(el); return; } // ссылка: обновили href и даём браузеру перейти
   A[el.dataset.a]?.(el);
 });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.f) {
+    if (!db.active) return;
     const s = db.active.items[t.dataset.e].sets[t.dataset.s];
     let v = num(t.value); if (v != null && t.dataset.f === 'r') v = Math.round(v);
-    s[t.dataset.f] = v == null ? null : Math.max(0, v);
+    s[t.dataset.f] = v == null ? null : Math.max(0, v); delete s.off;
     if (s.d) woStatUpdate(); saveSoon(); return;
   }
   switch (t.id) {
     case 'q': ui.q = t.value; $('#exlist').innerHTML = exList(); break;
     case 'pq': { const s = topS(); s.q = t.value; $('#plist').innerHTML = pickList(s); break; }
-    case 'woname': db.active.name = t.value; saveSoon(); break;
+    case 'woname': if (!db.active) break; db.active.name = t.value; saveSoon(); break;
     case 'pname': db.settings.name = t.value.trim(); saveSoon(); break;
-    case 'tplname': curTpl().name = t.value; saveSoon(); break;
+    case 'tplname': { const c = curTpl(); if (c) { c.name = t.value; saveSoon(); } break; }
+    case 'daytime': { const s = topS(); if (s && t.value) s.time = t.value; break; }
     case 'plv': { const s = topS(); s.v = t.value; const tmp = document.createElement('div'); tmp.innerHTML = SH.plates(s); $('#plout').replaceWith(tmp.querySelector('#plout')); break; }
     case 'ormw': case 'ormr': { const s = topS(); s.w = $('#ormw').value; s.r = $('#ormr').value; const tmp = document.createElement('div'); tmp.innerHTML = SH.orm(s); $('#ormout').replaceWith(tmp.querySelector('#ormout')); break; }
   }
@@ -1270,11 +1333,7 @@ document.addEventListener('keydown', e => {
   if (e.target.id === 'tx') A.textOk();
   else if (e.target.dataset.f || ['woname', 'pname', 'tplname'].includes(e.target.id)) e.target.blur();
 });
-document.addEventListener('focusin', e => { if (e.target.classList?.contains('in')) setTimeout(() => e.target.select?.(), 0); });
-document.addEventListener('change', e => { if (e.target.id === 'pname') render(); });
-// безымянный шаблон при закрытии получает имя
-const _close = closeSheet;
-closeSheet = function (n) { const s = topS(); if (s?.t === 'tpl') { const t = db.templates.find(x => x.id === s.id); if (t && !t.name.trim()) { t.name = 'Шаблон ' + db.templates.length; save(); } setTimeout(render, 230); } return _close(n); };
+document.addEventListener('focusin', e => { if (e.target.classList?.contains('in')) setTimeout(() => { try { e.target.setSelectionRange(0, 99); } catch {} }, 0); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
 
 
@@ -1309,7 +1368,8 @@ function sortFrame() {
     if (prev && yIn < mid(prev)) moved = prev; else if (next && yIn > mid(next)) moved = next;
     if (!moved) break;
     const before = moved.getBoundingClientRect().top;          // FLIP: где сосед виден сейчас
-    moved === prev ? box.insertBefore(item, prev) : box.insertBefore(next, item);
+    moved.style.animation = 'none'; // переставленный узел иначе заново проигрывает появление и мигает
+    moved === prev ? box.insertBefore(prev, item.nextSibling) : box.insertBefore(next, item);
     const dy = before - moved.getBoundingClientRect().top;     // насколько он «прыгнул»
     moved.style.transition = 'none'; moved.style.transform = `translateY(${dy}px)`;
     moved.getBoundingClientRect();                             // зафиксировать стартовую точку
@@ -1328,11 +1388,12 @@ function sortEnd() {
   item.style.transition = `transform .24s ${EASE}`; item.style.transform = ''; // мягкая посадка
   item.classList.add('settling'); item.classList.remove('dragging');
   setTimeout(() => {
-    sortKids(box).forEach(el => { el.style.transition = ''; el.style.transform = ''; });
+    sortKids(box).forEach(el => { el.style.transition = ''; el.style.transform = ''; el.style.animation = ''; });
     item.classList.remove('settling'); box.classList.remove('sorting');
     const order = sortKids(box).map(el => +el.dataset.e);
     const changed = !order.every((v, i) => v === i);
     if (box.dataset.sort === 'wo') {
+      if (!db.active || order.length !== db.active.items.length) return;
       if (changed) { const it = db.active.items; db.active.items = order.map(i => it[i]); save(); }
       renderWo(); const wb = $('#wobody'); if (wb) { wb.classList.add('reveal'); setTimeout(() => wb.classList.remove('reveal'), 320); }
     } else if (changed) { const t = curTpl(); if (t) { t.ex = order.map(i => t.ex[i]); save(); refreshTop(); } }
@@ -1363,6 +1424,6 @@ document.addEventListener('mouseup', () => { if (sortSt) sortEnd(); });
 // ---------- запуск
 recomputePR();
 if (db.active && !db.active.wid) ui.woOpen = true;
-render(); wake();
+render(); enter(); wake();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');

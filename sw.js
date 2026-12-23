@@ -28,10 +28,11 @@ self.addEventListener('fetch', e => {
   e.respondWith((async () => {
     const c = await caches.open(CACHE);
     try {
-      const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 4000); // плохая сеть в зале — не ждём дольше 4 с
+      const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), 2500); // плохая сеть в зале — не ждём дольше 2,5 с
       const r = await fetch(e.request, {signal: ctrl.signal, cache: 'no-cache'});
       clearTimeout(t);
-      if (r.ok) c.put(e.request, r.clone());
+      if (!r.ok) throw 0; // сбой хостинга — берём сохранённую версию, а не страницу ошибки
+      c.put(e.request, r.clone());
       return r;
     } catch {
       return (await c.match(e.request, {ignoreSearch: true})) || (await c.match('./'));
